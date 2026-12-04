@@ -44,6 +44,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             [StaticPathConfig(URL_BASE, str(Path(__file__).parent / "frontend"), False)])
         add_extra_js_url(hass, url)
         add_extra_js_url(hass, f"{URL_BASE}/best-nest-camera-card.js?v={(await async_get_integration(hass, DOMAIN)).version}")
+        add_extra_js_url(hass, f"{URL_BASE}/best-nest-map-card.js?v={(await async_get_integration(hass, DOMAIN)).version}")
         websocket_api.async_register_command(hass, ws_config)
         websocket_api.async_register_command(hass, ws_seen)
         data["frontend"] = True

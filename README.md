@@ -13,6 +13,7 @@ streams that keep working, all inside Home Assistant.
 - 🚨 **Alerts that play live.** Press and hold a notification: the camera live for the first seconds, then the event's recording with the box.
 - 🤖 **AI that checks for you** (optional). "A courier leaves a box at the door." And when it's just rain on the lens, the alert quietly becomes "Probably a false alarm".
 - 🕒 **A camera timeline card.** The latest events across all your cameras, with an unread count and one-line AI captions.
+- 🗺️ **Who was where, at a glance.** A map card puts a bubble on a picture of your home wherever a camera just saw someone, playing that moment. Tap it for the recording.
 - 📶 **Streams that keep working.** A patched go2rtc that fixes dropped Nest streams, slow starts and Safari playback.
 - 🌳 **Ignores the tree in the wind.** Learns the spots on each outdoor camera that are always moving.
 - ⚡ **Set up in minutes.** It reads your cameras from Home Assistant's Google Nest integration: no config files.
@@ -21,6 +22,8 @@ streams that keep working, all inside Home Assistant.
 <p align="center"><img src="docs/features.png" alt="More inside: the history page with filters by camera, event and zone; the camera timeline with AI captions; the package watch notification; the security controls; alert rule presets; and the patched go2rtc for steady Nest streams" width="800"></p>
 
 <p align="center"><img src="docs/thumbnails.gif" alt="The camera timeline: each event's picture moves, zoomed in on what moved" width="395"> <img src="docs/motion-box.gif" alt="A doorbell recording playing with a yellow box following the delivery driver" width="395"></p>
+
+<p align="center"><img src="docs/map-card.gif" alt="The map card on a drawn floor plan: a new bubble at the front yard camera, the dimmed last-person bubble at the doorbell, and its recording playing with the yellow box" width="800"></p>
 
 *Not affiliated with Google. "Nest" is a trademark of Google LLC.*
 
@@ -159,6 +162,30 @@ fallback only when that fails), has a history button (a tap on the video does th
 screen has pinch zoom. It uses the [WebRTC Camera card](https://github.com/AlexxIT/WebRTC) when it's installed (best),
 else Home Assistant's own live view.
 
+### The map card
+
+Bubbles on a picture of your home (a floor plan, a drawing, an aerial photo) wherever a camera saw someone:
+
+```yaml
+type: custom:best-nest-map-card
+image: /local/my-house.png        # optional
+cameras:                          # where each camera is, in % of the picture (x from the left, y from the top)
+  doorbell:   {x: 48, y: 88}
+  front_yard: {x: 30, y: 95, name: Front}
+  backyard:   {x: 55, y: 6}
+minutes: 10                       # optional: how long a new bubble stays big
+max: 8                            # optional: at most this many bubbles
+```
+
+- A camera that saw a person or a ring (or someone on the street) in the last 10 minutes gets a bubble playing that
+  moment's moving picture, zoomed in on what moved, with how long ago.
+- After that, the last person each camera saw stays as a smaller, dimmed bubble with the time, until someone gets home,
+  you tap "Mark as seen", or a night starts with people home.
+- Tap a bubble: the recording with the yellow box following what moved, and the AI caption. Tap a camera: live.
+- Without an `image`, the bubbles sit in a row, and the card only shows when a camera has something to show.
+
+The bubbles come from the timeline, so they appear for what the timeline keeps: while you're away or asleep.
+
 ### AI watches
 
 With an AI task in the options, set in the alert settings:
@@ -228,7 +255,7 @@ img.src = path;   // e.c is its AI caption
 ```
 
 **Example: a live 3D floor plan.** One home built a three.js floor plan of the house from its robot vacuum's maps,
-with everything on it built from the data above:
+with everything on it built from the data above (the map card does the same on a flat picture):
 
 - A bubble appears on the plan where a camera saw someone, playing that moment's moving picture (`looks` and `entries`),
   with the AI caption under it.
