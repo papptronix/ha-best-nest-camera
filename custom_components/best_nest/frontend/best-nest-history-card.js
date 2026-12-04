@@ -220,6 +220,9 @@ class BestNestHistoryCard extends HTMLElement {
               border-radius: 14px; padding: 4px 11px; pointer-events: none; -webkit-backdrop-filter: blur(8px);
               backdrop-filter: blur(8px); }
       .pill:empty { display: none; }
+      /* one line, cut short with "…" (narrow portrait doorbell frames), clear of "Back to live" */
+      .pill { box-sizing: border-box; max-width: calc(100% - 24px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .frame:has(.livebtn:not([hidden])) .pill { max-width: calc(100% - 150px); }
       .frame webrtc-camera { position: absolute; inset: 0; display: block; }
       .frame .bnlive { position: absolute; inset: 0; display: block; overflow: hidden; }
       .livebtn { position: absolute; right: 12px; top: 12px; z-index: 3; border: 0; font-size: 13px; font-weight: 600; color: #fff;
