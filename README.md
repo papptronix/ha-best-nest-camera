@@ -1,4 +1,4 @@
-# Best Nest Camera
+<img src="custom_components/best_nest/brand/logo@2x.png" alt="Best Nest Camera" width="420">
 
 [![Release](https://img.shields.io/github/v/release/papptronix/ha-best-nest-camera?color=c8922a&label=release)](https://github.com/papptronix/ha-best-nest-camera/releases/latest)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.1%2B-41BDF5?logo=homeassistant&logoColor=white)](https://www.home-assistant.io/)
