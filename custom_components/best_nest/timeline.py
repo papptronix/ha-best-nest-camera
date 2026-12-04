@@ -2,7 +2,9 @@
 
 Entries come from three places:
 - Recordings (the add-on's `bestnest_update`: an event's thumbnail <HHMMSS>.<stream>.<kinds>.<zones>.<late>.<length>.
-  <m1|m0>.jpg arriving). A recording of an event that already has an entry is added to that entry.
+  <m1|m0>.jpg arriving). A recording of an event that already has an entry is added to that entry; otherwise it gets
+  its own entry only if it counts as a Nest event would (a ring, a door, or a zone that counts): a person on the street
+  stays on the history page only.
 - Nest events while watching (away, or night: the alert settings' modes): a person or a ring in a zone that counts
   (the settings' `zones`) gets an entry at once with a quick look: 3 seconds of the camera, zoomed in on what moved
   and following it (a doorbell's own Nest picture of the event when it has one). A person outside those zones (the
@@ -71,6 +73,7 @@ class Timeline:
         self.last_person: dict[str, dict[str, Any]] = {}
         self.seen_at: float = 0
         self._pending: dict[str, dict[str, Any]] = {}   # look name -> what it's for
+        self._zone_names: dict[str, str] = {}   # zone slug -> Nest's zone name (the add-on's .zones.json)
         self._seen_ids: dict[str, float] = {}
         self._night = False
         self._listeners: list[Callable[[], None]] = []
@@ -87,6 +90,20 @@ class Timeline:
         self.looks = data.get("looks", [])
         self.last_person = data.get("last_person", {})
         hass = self.hass
+        await self._load_zone_names()
+        # Recording-only entries from before recordings followed the zone rule (a person on the street): dropped;
+        # the ones that stay get their text.
+        kept = [e for e in self.entries if e.get("text") or not e.get("b") or self._counts(e["s"], e["k"], e.get("z", "-"))]
+        filled = 0
+        for e in kept:
+            if not e.get("text") and e.get("b"):
+                e["text"] = self._rec_text(e["k"], e.get("z", "-"))
+                filled += 1
+        if filled or len(kept) != len(self.entries):
+            _LOGGER.info("Best Nest Camera timeline: %d recording entries outside the zones that count removed, %d "
+                         "given their text", len(self.entries) - len(kept), filled)
+            self.entries = kept
+            self._changed()
         self._unsubs += [hass.bus.async_listen(EVENT_UPDATE, self._on_update),
                          hass.bus.async_listen("nest_event", self._on_nest),
                          hass.bus.async_listen(EVENT_LOOK, self._on_look)]
@@ -268,6 +285,36 @@ class Timeline:
                     self._caption(e, f"media-source://media_source/local/{ROOT}/.looks/{name}.webp", "image/webp"),
                     "best_nest caption")
 
+    async def _load_zone_names(self) -> None:
+        from . import _folder, _read
+        d = await self.hass.async_add_executor_job(_read, _folder(self.hass))
+        self._zone_names = {k: v for k, v in (d.get("zones") or {}).items() if isinstance(v, str)}
+
+    def _counts(self, stream: str, kinds: list[str], zones: str) -> bool:
+        """Would this event count (the same rule as a Nest event's): a ring or a door always; otherwise a zone that
+        counts for the camera (the settings' `zones`: its zone names, or "*" for any but the broad ones), or any zone
+        when the camera has no list. `zones` is the recording's zone slugs, comma-separated, "-" for none."""
+        if {"ring", "open", "unlock", "close", "lock"} & set(kinds):
+            return True
+        sec = self._sec
+        want = sec.s.get("zones", {}).get(stream) if sec else None
+        if not want:
+            return True
+        found = [z for z in zones.split(",") if z and z != "-"]
+        if not found and sec.s.get("default_zone", {}).get(stream):
+            found = [slug(sec.s["default_zone"][stream])]
+        if "*" in want:
+            broad = re.compile(sec.s["broad_zones"])
+            return any(not broad.search(self._zone_names.get(z, z)) and not broad.search(z) for z in found)
+        return any(z in {slug(w) for w in want} for z in found)
+
+    def _rec_text(self, kinds: list[str], zones: str) -> str:
+        kind = next((k for k in ("ring", "person", "open", "unlock", "motion", "sound", "close", "lock") if k in kinds),
+                    kinds[0] if kinds else "")
+        z = next((z for z in zones.split(",") if z and z != "-"), "")
+        name = self._zone_names.get(z) or (z[2:] if z.startswith("D-") else z).replace("-", " ")   # D-<door name>: a door
+        return TITLES.get(kind, kind.capitalize()) + (f" • {name}" if name else "")
+
     @callback
     def _on_update(self, event: Event) -> None:
         day, file = str(event.data.get("day") or ""), str(event.data.get("file") or "")
@@ -293,7 +340,12 @@ class Timeline:
             if self.ai_task and not e.get("c") and not e.get("look") and CAPTION_KINDS & set(e["k"]):
                 self._caption_rec(e)
             return
-        entry = {"t": t, "s": stream, "k": kinds.split(","), "z": zones, "zone": "", "c": None, "look": None, **rec}
+        if not self._counts(stream, kinds.split(","), zones):
+            return   # e.g. a person on the street: on the history page, not on the timeline
+        if any(z and z != "-" and z not in self._zone_names for z in zones.split(",")):
+            self.hass.async_create_task(self._load_zone_names())   # a zone the add-on just met: its name next time
+        entry = {"t": t, "s": stream, "k": kinds.split(","), "z": zones, "zone": "", "c": None, "look": None,
+                 "text": self._rec_text(kinds.split(","), zones), **rec}
         self._add(entry)
         if self.ai_task and CAPTION_KINDS & set(entry["k"]):
             self._caption_rec(entry)
