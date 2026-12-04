@@ -1,6 +1,8 @@
 """Best Nest Camera last event: when the add-on last added a file (and which camera, which day), so the card refreshes."""
 from __future__ import annotations
 
+import copy
+
 from datetime import datetime
 from typing import Any
 
@@ -40,9 +42,11 @@ class TimelineSensor(SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         names = _names(self.hass.data[DOMAIN].get("cameras", {}))
-        return {"seen_at": self._tl.seen_at, "entries": [
+        # Copies: the timeline changes its lists in place, and Home Assistant compares the new attributes with the
+        # state it holds, which would point at the same (already changed) lists: "no change", nothing written.
+        return copy.deepcopy({"seen_at": self._tl.seen_at, "entries": [
             {**e, "n": names.get(e["s"], e["s"])} for e in self._tl.entries[:30]],
-            "looks": self._tl.looks, "last_person": self._tl.last_person}
+            "looks": self._tl.looks, "last_person": self._tl.last_person})
 
 
 class LastEventSensor(RestoreSensor):
