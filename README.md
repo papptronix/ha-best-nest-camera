@@ -18,6 +18,8 @@ streams that keep working, all inside Home Assistant.
 - ⚡ **Set up in minutes.** It reads your cameras from Home Assistant's Google Nest integration: no config files.
 - 🔒 **Private.** Clips stay on your Home Assistant, behind its login. Nothing leaves unless you turn on an AI feature.
 
+<p align="center"><img src="docs/features.png" alt="More inside: the history page with filters by camera, event and zone; the camera timeline with AI captions; the package watch notification; the security controls; alert rule presets; and the patched go2rtc for steady Nest streams" width="800"></p>
+
 *Not affiliated with Google. "Nest" is a trademark of Google LLC.*
 
 ## How it works
