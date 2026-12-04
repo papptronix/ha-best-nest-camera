@@ -20,6 +20,8 @@ streams that keep working, all inside Home Assistant.
 
 <p align="center"><img src="docs/features.png" alt="More inside: the history page with filters by camera, event and zone; the camera timeline with AI captions; the package watch notification; the security controls; alert rule presets; and the patched go2rtc for steady Nest streams" width="800"></p>
 
+<p align="center"><img src="docs/thumbnails.gif" alt="The camera timeline: each event's picture moves, zoomed in on what moved" width="395"> <img src="docs/motion-box.gif" alt="A doorbell recording playing with a yellow box following the delivery driver" width="395"></p>
+
 *Not affiliated with Google. "Nest" is a trademark of Google LLC.*
 
 ## How it works
@@ -201,6 +203,40 @@ someone gets home. Actions: `best_nest.mark_seen`.
 | `switch.bestnest_alerts_disarmed`, `switch.bestnest_vacation_mode`, `switch.bestnest_ai_alert_descriptions`, `switch.bestnest_ai_false_alarm_check` | The alert switches |
 | `button.bestnest_snooze_15_min`, `button.bestnest_reset_away_alert` | "It's me" and the away reset |
 | `binary_sensor.bestnest_package_at_the_door` | The package watch |
+
+### Build your own cards
+
+Everything the cards show is there for your own cards too.
+
+| What | Where |
+|---|---|
+| The latest looks and events | `sensor.bestnest_timeline` attributes: `entries` (`t` time in epoch seconds, `s` camera, `n` name, `k` kinds, `zone`, `c` AI caption, `look`), `looks` (the street looks of the last 30 minutes), `last_person` (`{camera: {t, z, f}}`) |
+| A quick look (a moving picture of a moment) | `/media/local/bestnest/.looks/<look>.webp` |
+| The recordings | `media-source://media_source/local/bestnest/<YYYY-MM-DD>`: `<HHMMSS>.<camera>.<kinds>.<zones>.<late s>.<length s>.<m1\|m0>` + `.mp4` (the recording), `.nest.mp4` (Nest's own clip), `.jpg`, `.webp` (the moving thumbnail) |
+| Where it moved | `<clip>.boxes.svg`: its `<desc>` is JSON, `{"v": 1, "b": [[seconds, x1, y1, x2, y2], ...]}`, the corners as fractions of the frame, 4 a second |
+| A camera live, as the cards play it | `window.bestNestCameraConfig(camera, name)` gives a WebRTC Camera card config; set `el.__bestnest = true` on the `webrtc-camera` element for Best Nest Camera's behaviour (picture first, ● LIVE, pinch zoom) |
+| When something new comes in | Events `bestnest_timeline_entry`, `bestnest_look_ready`, `bestnest_alerted`; `sensor.bestnest_last_event` changes with each clip |
+
+Pictures and clips sit behind Home Assistant's login: sign a path first with the `auth/sign_path` websocket call.
+
+```js
+// A camera's newest moving picture, from your own card
+const tl = hass.states["sensor.bestnest_timeline"].attributes;
+const e = tl.entries.find((x) => x.s === "doorbell" && x.look);
+const { path } = await hass.callWS({ type: "auth/sign_path", path: `/media/local/bestnest/.looks/${e.look}.webp`, expires: 3600 });
+img.src = path;   // e.c is its AI caption
+```
+
+**Example: a live 3D floor plan.** One home built a three.js floor plan of the house from its robot vacuum's maps,
+with everything on it built from the data above:
+
+- A bubble appears on the plan where a camera saw someone, playing that moment's moving picture (`looks` and `entries`),
+  with the AI caption under it.
+- While everyone's away, each camera's last person stays as a smaller, dimmed bubble with the time (`last_person`),
+  until someone gets home.
+- Tapping a bubble plays the whole recording with the yellow box following the person (the day's clips and their
+  `.boxes.svg`).
+- Tapping a camera on the plan opens it live, the same as the camera card (`bestNestCameraConfig`).
 
 ---
 
