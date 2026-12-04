@@ -1,5 +1,5 @@
 name: Best Nest Camera
-version: "0.11.2"
+version: "0.11.3"
 slug: best_nest
 description: >-
   Local event history for Nest cameras: every person, motion, sound or doorbell event recorded as a short clip with a

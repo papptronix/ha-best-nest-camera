@@ -56,13 +56,18 @@ No camera streams between events, so it doesn't use your internet or Google's st
 
 ## Install (about 5 minutes)
 
-1. **Add the add-on.** Settings → Add-ons → Add-on store → ⋮ → Repositories, add
-   `https://github.com/papptronix/ha-best-nest-camera`, then install **Best Nest Camera** and start it.
-   It finds your Nest cameras by itself.
-2. **Add the integration.** In HACS (Settings → Marketplace), add `https://github.com/papptronix/ha-best-nest-camera`
-   as a custom repository (Integration), download **Best Nest Camera** and restart Home Assistant.
-   Then Settings → Devices & services → Add integration → **Best Nest Camera**.
-3. **Done.** Open **Best Nest Camera** in the sidebar. Clips appear as your cameras see things.
+1. **Add the add-on.** [![Add the add-on repository](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fpapptronix%2Fha-best-nest-camera)
+   then install **Best Nest Camera** and start it. It finds your Nest cameras by itself.
+   (By hand: Settings → Add-ons → Add-on store → ⋮ → Repositories, add `https://github.com/papptronix/ha-best-nest-camera`.)
+2. **Get the integration.** ![Open in HACS: available once Best Nest Camera is in the HACS list](https://img.shields.io/badge/Open%20in%20HACS-after%20HACS%20review-lightgrey?logo=homeassistantcommunitystore&logoColor=white)
+   <!-- When the hacs/default PR is merged, replace the grey badge above with:
+   [![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=papptronix&repository=ha-best-nest-camera&category=integration)
+   or search for **Best Nest Camera** in HACS (Settings → Marketplace in Home Assistant 2026.11 and later). -->
+   The one-click HACS link turns on once Best Nest Camera is in the HACS list (under review). Until then, in HACS
+   (Settings → Marketplace in Home Assistant 2026.11 and later) add `https://github.com/papptronix/ha-best-nest-camera`
+   as a custom repository (Integration). Download **Best Nest Camera**, then restart Home Assistant.
+3. **Add it.** [![Add integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=best_nest)
+4. **Done.** Open **Best Nest Camera** in the sidebar. Clips appear as your cameras see things.
 
 ---
 
