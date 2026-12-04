@@ -14,3 +14,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: home-assistant/actions/hassfest@master
+
+  brand-images:
+    name: Brand images (as the HACS review checks them)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: hassfest, failing on brand image warnings
+        run: |
+          set -o pipefail
+          docker run --rm -v "$PWD/custom_components/best_nest":/github/workspace/custom_components/best_nest \
+            ghcr.io/home-assistant/hassfest:latest | tee /tmp/hassfest.log
+          if grep -F "[WARNING] [BRAND_IMAGES]" /tmp/hassfest.log; then exit 1; fi
