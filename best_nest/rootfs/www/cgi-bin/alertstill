@@ -1,0 +1,24 @@
+#!/bin/sh
+. /tmp/bestnest.env 2>/dev/null
+. /usr/local/bin/alerts.sh
+# GET /cgi-bin/alertstill?slot=<NN>: the picture of camera.alert_view_NN (the alert notification's thumbnail): the frame
+# alert_record.sh saved for this alert; until it's there, a frame straight from the camera (go2rtc waits for one, a few
+# seconds while a Nest stream starts); for an unused slot, a black frame. If HA saved Nest's own picture of the event as
+# <NN>_event.jpg (build/security.py: the AI found it shows the alert's subject better than the frame), that one.
+# &which=motion: the recording's moment with the largest yellow box (<NN>_motion.jpg, alert_record.sh), which
+# HA saves as <NN>_event.jpg when its second look finds the subject there.
+SLOTS=$ALERTS/slots
+slot=$(echo "$QUERY_STRING" | sed -n 's/.*slot=\([0-9][0-9]\).*/\1/p')
+set -- $(cat "$SLOTS/$slot" 2>/dev/null)
+src=$1
+printf 'Content-Type: image/jpeg\r\nCache-Control: no-cache\r\n\r\n'
+which=$(echo "$QUERY_STRING" | sed -n 's/.*which=\([a-z]*\).*/\1/p')
+if [ -n "$slot" ] && [ "$which" = motion ] && [ -s "$SLOTS/${slot}_motion.jpg" ]; then exec cat "$SLOTS/${slot}_motion.jpg"; fi
+if [ -n "$slot" ] && [ -s "$SLOTS/${slot}_event.jpg" ]; then exec cat "$SLOTS/${slot}_event.jpg"; fi
+if [ -n "$slot" ] && [ -s "$SLOTS/$slot.jpg" ]; then exec cat "$SLOTS/$slot.jpg"; fi
+tmp=$(mktemp /tmp/alertstill.XXXXXX)
+if [ -n "$src" ] && curl -sf -m 10 -o "$tmp" "$API/frame.jpeg?src=$src" && [ -s "$tmp" ]; then
+  cat "$tmp"; rm -f "$tmp"; exit 0
+fi
+rm -f "$tmp"
+exec ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=black:s=640x360 -frames:v 1 -f mjpeg -

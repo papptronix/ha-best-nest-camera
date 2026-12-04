@@ -1,0 +1,316 @@
+// BestNest camera card (custom:best-nest-camera-card): a Nest camera live through BestNest's go2rtc.
+//
+// Until the stream starts it shows the camera's last picture (camera.bestnest_<camera>_snapshot) with "Snapshot · 9:41 PM",
+// then "● LIVE". Grey or frozen frames are never shown as live: the picture falls back to the snapshot with a spinner, and
+// a stream frozen for 12 s reconnects. The card has the shape of the camera's picture from the start (no jump when video
+// arrives). It starts WebRTC alone and falls back to MSE only when WebRTC fails, retries after go2rtc errors, has a
+// history button (and a tap on the video) that opens the camera's BestNest history with the live picture carried over,
+// and on an iPhone its full-screen button opens an in-page full screen with pinch zoom.
+// Underneath is the WebRTC Camera card (AlexxIT/WebRTC, HACS), which streams from go2rtc; without it the card shows Home
+// Assistant's own live view of the camera. The behaviour above relies on that card's internals (v3.6): an update of it
+// could break parts of it. Only BestNest's own cards (and the history page's) get it.
+//
+//   type: custom:best-nest-camera-card
+//   camera: front_yard          # the camera's BestNest name (its go2rtc stream)
+//   name: Front yard            # optional
+//   shape: 16 / 9               # optional: width / height; default: measured from the snapshot
+(() => {
+const BN_STYLE = ".player { background-color: black; background-position: center; background-size: cover; background-repeat: no-repeat; background-image: ${(() => { const q = String.fromCharCode(39); const p = states['camera.bestnest_STREAM_snapshot']; if (!p) return 'none'; const u = p.attributes.entity_picture + '&v=' + (p.attributes.snapshot_time || 0); const m = window.__snapUrls || (window.__snapUrls = {}); const e = m['STREAM'] || (m['STREAM'] = {}); if (e.want !== u) { e.want = u; if (!e.shown) { e.shown = u; } else { const i = new Image(); i.onload = () => { if (e.want === u) { e.shown = u; } }; i.src = u; } } return 'url(' + q + e.shown + q + ')'; })()}; } .screenshot { display: none; } .mode { display: none; } .status { text-shadow: 0 1px 3px rgba(0,0,0,.7); } .controls { left: 10px; right: 10px; bottom: 10px; gap: 10px; align-items: center; } .controls .space { flex: 1; } .controls ha-icon { box-sizing: content-box; width: 22px; height: 22px; padding: 8px; line-height: 0; --mdc-icon-size: 22px; border-radius: 50%; background: rgba(0,0,0,.45); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); } .header { top: 10px; left: 10px; justify-content: flex-start; align-items: center; gap: 8px; } .status:empty { display: none; } .header::after { color: #fff; font-size: 12px; font-weight: 600; letter-spacing: .03em; padding: 5px 10px; border-radius: 999px; white-space: nowrap; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); } ${(() => { const c = this; const v = c.video; if (v && !c.__liveHook) { c.__liveHook = 1; const redraw = () => c.onhass.forEach(f => f()); const real = () => { try { const cv = c.__cv || (c.__cv = document.createElement('canvas')); cv.width = 16; cv.height = 16; const x = cv.getContext('2d', {willReadFrequently: true}); x.drawImage(v, 0, 0, 16, 16); const p = x.getImageData(0, 0, 16, 16).data; let lo = 255, hi = 0, tint = 0, solid = 0; for (let i = 0; i < p.length; i += 4) { const y = (p[i] + p[i + 1] + p[i + 2]) / 3; lo = Math.min(lo, y); hi = Math.max(hi, y); tint = Math.max(tint, Math.abs(p[i] - p[i + 1]), Math.abs(p[i + 1] - p[i + 2])); solid = Math.max(solid, p[i + 3]); } return solid > 0 && (hi - lo > 16 || tint > 12); } catch (e) { return true; } }; c.__rx = Date.now(); c.__shown = Date.now(); const vfc = 'requestVideoFrameCallback' in v; const limit = () => !(vfc && c.__seen) ? 3000 : (v.videoWidth && v.videoWidth < 900 ? 3500 : 2000); const shot = () => { const t = Date.now(); if (t - c.__rx > 500) { c.__run = t; } c.__rx = t; c.__seen = 1; c.__frames = (c.__frames || 0) + 1; c.__vfc = v.requestVideoFrameCallback(shot); if (!c.__good && t - (c.__ev || 0) > 100) { c.__ev = t; evalNow(); } if (c.__stale && t - c.__run >= 500) { c.__stale = false; redraw(); } }; if (vfc) { c.__vfc = v.requestVideoFrameCallback(shot); } v.addEventListener('emptied', () => { c.__started = 0; }); if ('IntersectionObserver' in window) { new IntersectionObserver(es => es.forEach(e => { c.__on = e.isIntersecting; if (e.isIntersecting) { c.__shown = Date.now(); c.__rx = Math.max(c.__rx, Date.now() - limit() + 500); } })).observe(c); } document.addEventListener('visibilitychange', () => { if (!document.hidden) { c.__shown = Date.now(); } }); const fresh = () => { const n = Date.now(); if (c.pc && c.pcState === 1) { c.pc.getStats().then(r => { let seen = 0; r.forEach(s => { if (s.type === 'inbound-rtp' && (s.kind || s.mediaType) === 'video') { seen = 1; const k = s.framesDecoded !== undefined ? s.framesDecoded : s.bytesReceived; if (k === undefined || k !== c.__rxN) { c.__rxN = k; c.__rx = Date.now(); } } }); if (!seen) { c.__rx = Date.now(); } }).catch(() => { c.__rx = Date.now(); }); } else if (v.buffered && v.buffered.length && !v.paused) { const t = v.currentTime; if (t !== c.__rxT && v.buffered.end(v.buffered.length - 1) - t < 3) { c.__rx = n; } c.__rxT = t; } else { c.__rx = n; } }; const evalNow = () => { if (c.isConnected) { c.__tick = (c.__tick || 0) + 1; if (!(vfc && c.__seen)) { if (c.__tick % 3 === 0) { fresh(); } } else if (c.__tick % 10 === 0 && Date.now() - c.__rx > 1000) { v.cancelVideoFrameCallback(c.__vfc); c.__vfc = v.requestVideoFrameCallback(shot); } const now = Date.now(); const vis = c.__on !== false && !document.hidden; const good = !v.paused && v.readyState > 1 && (vis ? ((!c.__good || c.__tick % 3 === 0) ? real() : true) : !!c.__good); if (good) { if (!c.__good) { c.__rx = Math.max(c.__rx, now - limit() + 1000); c.__run = now - 500; } c.__started = 1; } if (good && c.pc && c.__jb !== c.pc) { c.__jb = c.pc; try { c.pc.getReceivers().forEach(r => { if (r.track && r.track.kind === 'video' && 'jitterBufferTarget' in r) { r.jitterBufferTarget = 900; } }); } catch (e) {} } const age = now - c.__rx; const onscreen = c.__on !== false && !document.hidden; if (onscreen && c.__started && age > 12000 && now - c.__shown > 3000 && now - (c.__kick || 0) > 20000) { c.__kick = now; c.__kicks = (c.__kicks || 0) + 1; c.__rx = now; c.ondisconnect(); setTimeout(() => c.onconnect(), 100); } const stale = onscreen && (age >= limit() || (!!c.__stale && vfc && !!c.__seen && now - (c.__run || 0) < 500)); if (good !== !!c.__good || stale !== !!c.__stale) { c.__good = good; c.__stale = stale; redraw(); } } }; const check = () => { if (c.isConnected) { c.__everOn = 1; } else if (c.__camZoomLayer && c.__everOn) { return; } evalNow(); setTimeout(check, c.isConnected ? 300 : 2000); }; check(); ['playing', 'waiting', 'pause', 'emptied', 'loadeddata', 'canplay'].forEach(e => v.addEventListener(e, redraw)); } const live = !!v && !v.paused && v.readyState > 2 && !!c.__good && !c.__stale; const s = states['camera.bestnest_STREAM_snapshot']; const t = s ? (s.attributes.snapshot_time || 0) : 0; const d = new Date(t * 1000); const today = d.toDateString() === new Date().toDateString(); const when = t ? (today ? '' : d.toLocaleDateString([], {month: 'short', day: 'numeric'}) + ' ') + d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) : ''; const q = String.fromCharCode(39); const label = live ? 'LIVE' : c.__good ? 'Buffering' : (when ? 'Snapshot \u00b7 ' + when : 'Loading'); const look = live ? 'background: radial-gradient(circle at 4px 50%, #e53935 3.5px, transparent 4px) no-repeat;' + ' padding: 1px 0 1px 12px; border-radius: 0; text-shadow: 0 1px 3px rgba(0,0,0,.7); -webkit-backdrop-filter: none;' + ' backdrop-filter: none; font-size: 11px; letter-spacing: .06em;' : 'background: rgba(0,0,0,.55);'; const now = Date.now(); if (live) { c.__spin = 0; } else if (!c.__spin) { c.__spin = now; } const spin = !live && now - c.__spin < 20000 ? '.player::before { content: ' + q + q + '; position: absolute; z-index: 1; top: 50%; left: 50%; width: 30px;' + ' height: 30px; margin: -18px 0 0 -18px; border-radius: 50%; border: 3px solid rgba(255,255,255,.25);' + ' border-top-color: #fff; animation: g2spin .8s linear infinite; pointer-events: none; }' + ' @keyframes g2spin { to { transform: rotate(360deg); } }' : '.player::before { display: none; }'; const vid = c.__good ? 'video { opacity: 1; transition: opacity .2s; }' : 'video { opacity: 0; }'; return '.header::after { content: ' + q + label + q + '; ' + look + ' } ' + spin + ' ' + vid; })()} .player { aspect-ratio: var(--bn-shape, 16 / 9); } video { width: 100%; height: 100%; object-fit: contain; }";
+
+function bestNestCameraConfig(camera, name) {
+  return { url: camera, title: name || "", poster: `camera.bestnest_${camera}_snapshot`, muted: true, intersection: 0,
+           ui: true, style: JSON.stringify(BN_STYLE.replace(/STREAM/g, camera)) };
+}
+window.bestNestCameraConfig = bestNestCameraConfig;   // for other cards that open a camera (e.g. a floor plan)
+
+class BestNestCameraCard extends HTMLElement {
+  setConfig(c) {
+    if (!c || !/^[a-z0-9_]+$/.test(String(c.camera || ""))) throw new Error("camera: the BestNest camera, e.g. front_yard");
+    const same = this.c && this.c.camera === c.camera && this.c.name === c.name;
+    this.c = { ...c };
+    this._shape();
+    if (!same) { this._inner = null; this._built = false; if (this.isConnected) this._build(); }
+  }
+  static getStubConfig(hass) {
+    const cam = Object.keys(hass.states).find((e) => /^camera\.bestnest_.+_snapshot$/.test(e));
+    return { camera: cam ? cam.slice(16, -9) : "front_yard" };
+  }
+  getCardSize() { return 4; }
+  getGridOptions() { return { columns: 12, min_columns: 6 }; }
+  connectedCallback() { this.style.display = "block"; if (!this._built) this._build(); }
+  set hass(h) {
+    this._hass = h;
+    if (!this._built && this.isConnected) this._build();
+    if (this._inner) this._inner.hass = h;
+    if (!this.c.shape && !this._measured) this._measure();
+  }
+  _shape() {
+    let s = this.c.shape;
+    if (!s) { try { s = localStorage.getItem(`bestnest_shape_${this.c.camera}`); } catch (e) { s = null; } }
+    this.style.setProperty("--bn-shape", s || "16 / 9");
+  }
+  _measure() {
+    const p = this._hass && this._hass.states[`camera.bestnest_${this.c.camera}_snapshot`];
+    if (!p || !p.attributes.entity_picture) return;
+    this._measured = true;
+    const img = new Image();
+    img.onload = () => {
+      if (!img.naturalWidth || !img.naturalHeight) return;
+      const s = `${img.naturalWidth} / ${img.naturalHeight}`;
+      try { localStorage.setItem(`bestnest_shape_${this.c.camera}`, s); } catch (e) { /* private mode */ }
+      if (!this.c.shape) this.style.setProperty("--bn-shape", s);
+    };
+    img.src = p.attributes.entity_picture;
+  }
+  async _build() {
+    this._built = true;
+    this.innerHTML = "";
+    if (customElements.get("webrtc-camera") || (await Promise.race([customElements.whenDefined("webrtc-camera").then(() => true),
+                                                                     new Promise((r) => setTimeout(() => r(false), 3000))]))) {
+      const el = document.createElement("webrtc-camera");
+      el.__bestnest = true;
+      el.setConfig(bestNestCameraConfig(this.c.camera, this.c.name));
+      this._inner = el;
+    } else {
+      // No WebRTC Camera card: Home Assistant's own live view of the Nest camera (via its device)
+      const helpers = await window.loadCardHelpers();
+      let entity = `camera.bestnest_${this.c.camera}_snapshot`;
+      try {
+        const r = await this._hass.connection.sendMessagePromise({ type: "best_nest/config" });
+        entity = (r.entities || {})[this.c.camera] || entity;
+      } catch (e) { /* older BestNest */ }
+      this._inner = helpers.createCardElement({ type: "picture-entity", entity, camera_view: "live", name: this.c.name,
+                                                show_state: false, show_name: !!this.c.name });
+    }
+    if (this._hass) this._inner.hass = this._hass;
+    this.appendChild(this._inner);
+  }
+}
+if (!customElements.get("best-nest-camera-card")) customElements.define("best-nest-camera-card", BestNestCameraCard);
+window.customCards = window.customCards || [];
+if (!window.customCards.some((c) => c.type === "best-nest-camera-card")) {
+  window.customCards.push({ type: "best-nest-camera-card", name: "BestNest camera",
+    description: "A Nest camera live: its last picture until the stream starts, fast start, history, pinch zoom." });
+}
+})();
+
+// ---- the WebRTC Camera card's BestNest behaviour (only cards with __bestnest) ----
+(async () => {
+  await customElements.whenDefined("webrtc-camera");
+  const Card = customElements.get("webrtc-camera");
+  const P = Card.prototype;
+  if (P.__camZoom) return;
+  P.__camZoom = true;
+
+  // ---- History icon, on every device ----
+  const HISTORY_URL = "/best-nest";   // BestNest's history page (2026-12-03; was /camera-history/history)
+  const goHistory = (stream, card) => {
+    const z = document.getElementById("cam-zoom-layer");
+    if (z && z.__shut) z.__shut();
+    // Hand the playing card over: Camera history moves this very element onto its page, so the picture carries on with
+    // the same stream instead of buffering a new one. A card keeps its stream 5 s after leaving the
+    // page (video-rtc.js DISCONNECT_TIMEOUT), plenty for the history page to open. Not the full-screen layer's copy
+    // (it only borrows the small card's tracks).
+    window.__camHandoff = card && !card.__camZoomLayer && card.video
+      ? { stream, card, parent: card.parentNode, next: card.nextSibling, t: Date.now() } : null;
+    history.pushState(null, "", `${HISTORY_URL}?camera=${encodeURIComponent(stream)}`);
+    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+  };
+  const addHistory = (card) => {
+    if (!card.__bestnest || card.__camHist || card.__noHistory) return;
+    const cfg = card.__camZoomConfig || card.config || {};
+    const stream = String(cfg.url || "").replace(/_mjpeg$/, "");
+    const controls = card.querySelector && card.querySelector(".controls");
+    if (!stream || !/^[a-z_]+$/.test(stream) || !controls) return;
+    card.__camHist = true;
+    const ic = document.createElement("ha-icon");
+    ic.className = "history";
+    ic.setAttribute("icon", "mdi:history");
+    ic.setAttribute("title", "History");
+    ic.setAttribute("aria-label", "History");
+    ic.style.cursor = "pointer";
+    ic.addEventListener("click", (e) => { e.stopPropagation(); goHistory(stream, card); });
+    controls.insertBefore(ic, controls.querySelector(".space"));
+    if (!card.__camZoomLayer) {
+      card.addEventListener("click", (e) => {
+        if (card.__adopted) return;   // already on its history page
+        const path = e.composedPath();
+        if (path.some((el) => el && el.classList && (el.classList.contains("controls") || el.classList.contains("shortcuts")
+            || el.classList.contains("stream")) || (el && el.tagName === "HA-ICON"))) return;   // the card's own buttons
+        goHistory(stream, card);
+      });
+      card.style.cursor = "pointer";
+    }
+  };
+  const renderUI0 = P.renderCustomUI;
+  P.renderCustomUI = function () { const r = renderUI0.apply(this, arguments); try { addHistory(this); } catch (e) {} return r; };
+  // Cards drawn before this module loaded (on every device; the iPhone part below walks them again for its zoom).
+  const walkHist = (root) => root.querySelectorAll("*").forEach((el) => {
+    if (el.tagName === "WEBRTC-CAMERA") { try { addHistory(el); } catch (e) {} }
+    if (el.shadowRoot) walkHist(el.shadowRoot);
+  });
+  walkHist(document);
+
+  // ---- WebRTC first, on every device (2026-11-24 camera review) ----
+  // The card starts MSE (relayed by HA core) and WebRTC side by side, then drops MSE when WebRTC's video arrives: a
+  // second decoder and a source swap on every card start, and the ~33/day video-rtc.js:452 InvalidStateError. Here a
+  // card starts WebRTC alone and starts MSE on the still-open WebSocket only on a real failure: the peer connection
+  // failing, go2rtc answering the offer with an error, or ICE not connected 3 s after the answer (away from home the
+  // direct connection usually can't be made). After an ICE time-out this browser uses the card's own side-by-side
+  // start for 30 min (no 3 s wait on every card while away); a WebRTC success clears that.
+  // Also: a card whose stream fails with a go2rtc error (a Nest error, a rate limit) used to stay on the error until
+  // the view was reopened; now it closes its WebSocket, so the card's own reconnect tries again 15 s later (10 times).
+  const WS_OPEN = 1, WS_CLOSED = 3;
+  const MSE_KEY = "g2rtc_mse_until";
+  const mseFirst = () => { try { return Date.now() < Number(localStorage.getItem(MSE_KEY) || 0); } catch (e) { return false; } };
+  const remember = (on) => { try { if (on) localStorage.setItem(MSE_KEY, String(Date.now() + 30 * 60000)); else localStorage.removeItem(MSE_KEY); } catch (e) {} };
+  const playing = (c) => c.pcState === WS_OPEN || (c.video && !c.video.paused && c.video.readyState > 1);
+  const toMse = (c, why) => {
+    if (c.__g2fb || !c.ws || c.wsState !== WS_OPEN || c.pcState === WS_OPEN) return;
+    c.__g2fb = why;
+    if (c.pc) { try { c.pc.close(); } catch (e) {} c.pc = null; c.pcState = WS_CLOSED; }
+    if (c.mode.indexOf("mse") >= 0 && ("MediaSource" in window || "ManagedMediaSource" in window)) c.onmse();
+    else if (c.mode.indexOf("mjpeg") >= 0) c.onmjpeg();
+  };
+  const onopen0 = P.onopen;
+  P.onopen = function () {
+    if (!this.__bestnest) return onopen0.apply(this, arguments);
+    this.__g2fb = "";
+    const solo = this.mode.indexOf("webrtc") >= 0 && "RTCPeerConnection" in window && !mseFirst();
+    const saved = this.mode;
+    if (solo) {
+      this.mode = saved.split(",").filter((m) => m.indexOf("webrtc") === 0).join(",");
+      // onpcvideo keeps MSE if mseCodecs looks better than WebRTC's tracks: stale codecs from an earlier fallback
+      // would make it drop a working WebRTC with no MSE running.
+      this.mseCodecs = "";
+    }
+    let result;
+    try { result = onopen0.apply(this, arguments); } finally { this.mode = saved; }
+    const pc = this.pc;
+    if (pc) {
+      pc.addEventListener("connectionstatechange", () => {
+        if (pc.connectionState === "connected") { this.__g2errs = 0; if (solo || this.pcState === WS_OPEN) remember(false); }
+        else if (solo && ["failed", "disconnected", "closed"].indexOf(pc.connectionState) >= 0 && this.pcState !== WS_OPEN) toMse(this, "webrtc " + pc.connectionState);
+      });
+    }
+    this.onmessage["g2first"] = (msg) => {
+      if (solo && msg.type === "webrtc/answer" && pc) {
+        setTimeout(() => {
+          if (this.pc === pc && pc.connectionState !== "connected" && this.pcState !== WS_OPEN) { remember(true); toMse(this, "ice timeout"); }
+        }, 3000);
+      } else if (msg.type === "error") {
+        if (solo && !this.__g2fb && String(msg.value).indexOf("webrtc") === 0) { toMse(this, "webrtc error"); return; }
+        if (playing(this) || (this.__g2errs || 0) >= 10) return;
+        this.__g2errs = (this.__g2errs || 0) + 1;
+        const ws = this.ws;
+        setTimeout(() => { if (this.ws === ws && ws && !playing(this)) ws.close(); }, 1000); // the card's onclose retries
+      }
+    };
+    return result;
+  };
+  if (P.onpcvideo) {
+    const onpcvideo0 = P.onpcvideo;
+    P.onpcvideo = function () { const r = onpcvideo0.apply(this, arguments); if (this.pcState === WS_OPEN) { remember(false); this.__g2errs = 0; } return r; };
+  }
+
+  if (Element.prototype.requestFullscreen) return; // real full screen exists here: the zoom layer is iPhone-only
+
+  // .player: the snapshot behind the video is "cover" on the 16:9 card; here it must letterbox like the video (contain),
+  // or the still image would show above and below the live picture in portrait.
+  const STYLE_EXTRA = " .player { background-size: contain !important; } ha-card { border-radius: 0 !important; border: none !important; box-shadow: none !important;"
+    + " background: #000 !important; } .controls .fullscreen { display: none !important; }"
+    + " .controls { bottom: calc(env(safe-area-inset-bottom) + 10px) !important; }"
+    + " .header { top: calc(env(safe-area-inset-top) + 10px) !important; }";
+
+  function withExtraStyle(style) {
+    if (typeof style !== "string") return JSON.stringify(STYLE_EXTRA);
+    try { return JSON.stringify(JSON.parse(style) + STYLE_EXTRA); } // dashboard.py stores it JSON-encoded
+    catch (e) { return style + STYLE_EXTRA; }
+  }
+
+  function open(card) {
+    if (document.getElementById("cam-zoom-layer")) return;
+    const raw = card.__camZoomConfig || { url: card.config && card.config.url };
+    const layer = document.createElement("div");
+    layer.id = "cam-zoom-layer";
+    layer.style.cssText = "position:fixed;inset:0;z-index:2147483000;background:#000;touch-action:none;"
+      + "overscroll-behavior:contain;-webkit-user-select:none;user-select:none;";
+    const big = document.createElement("webrtc-camera");
+    big.__camZoomLayer = true;
+    big.__bestnest = true;
+    big.style.cssText = "display:block;width:100%;height:100%;";
+    big.setConfig(Object.assign({}, raw, {
+      style: withExtraStyle(raw.style),
+      intersection: 0,
+      digital_ptz: Object.assign({}, raw.digital_ptz, { persist: false }), // opens at 1x every time
+    }));
+    big.hass = card.hass;
+    // Reuse the stream already playing : the layer used to start a second connection of the same camera
+    // (0.7-1.5 s to a picture, 2 more Nest keyframes). Over WebRTC the small card's video is a MediaStream: the layer
+    // shows the same tracks at once. After a reconnect, or if there's no MediaStream (MSE away from home), the layer
+    // connects on its own as before.
+    big.onconnect = function () {
+      const s = card.video && card.video.srcObject;
+      if (!this.__shared && this.video && typeof MediaStream !== "undefined" && s instanceof MediaStream
+          && s.getVideoTracks().some((t) => t.readyState === "live")) {
+        this.__shared = 1;
+        this.video.srcObject = new MediaStream(s.getTracks());
+        this.play();
+        try { this.setStatus("RTC", this.config.title || ""); } catch (e) {}
+        return true;
+      }
+      delete this.onconnect; // its own stream from now on
+      return this.onconnect();
+    };
+    const close = document.createElement("div");
+    close.textContent = "✕";
+    close.setAttribute("role", "button");
+    close.setAttribute("aria-label", "Close");
+    close.style.cssText = "position:absolute;top:calc(env(safe-area-inset-top) + 10px);right:calc(env(safe-area-inset-right) + 10px);"
+      + "width:38px;height:38px;border-radius:50%;background:rgba(0,0,0,.45);-webkit-backdrop-filter:blur(6px);"
+      + "backdrop-filter:blur(6px);color:#fff;font:600 18px/38px -apple-system,system-ui,sans-serif;text-align:center;"
+      + "z-index:2;cursor:pointer;";
+    const hint = document.createElement("div");
+    hint.textContent = "Pinch to zoom · drag to move";
+    hint.style.cssText = "position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:8px 14px;"
+      + "border-radius:999px;background:rgba(0,0,0,.55);color:#fff;font:500 14px -apple-system,system-ui,sans-serif;"
+      + "pointer-events:none;transition:opacity .6s;z-index:2;white-space:nowrap;";
+    setTimeout(() => { hint.style.opacity = "0"; }, 1800);
+    const bodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const shut = (ev) => {
+      if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+      document.body.style.overflow = bodyOverflow;
+      layer.remove();
+    };
+    close.addEventListener("click", shut);
+    close.addEventListener("touchend", shut);
+    layer.__shut = () => shut();   // the history icon closes the layer before leaving
+    layer.append(big, close, hint);
+    document.body.appendChild(layer);
+  }
+
+  const patch = (card) => {
+    if (!card.__bestnest || card.__camZoomLayer || !Object.prototype.hasOwnProperty.call(card, "requestFullscreen")) return;
+    card.requestFullscreen = () => { open(card); return Promise.resolve(); };
+  };
+
+  const setConfig = P.setConfig;
+  P.setConfig = function (config) { this.__camZoomConfig = config; return setConfig.call(this, config); };
+  const renderCustomUI = P.renderCustomUI;
+  P.renderCustomUI = function () { const r = renderCustomUI.apply(this, arguments); patch(this); return r; };
+
+  // Cards drawn before this module loaded: patch them too (their config is still in this.config).
+  const walk = (root) => root.querySelectorAll("*").forEach((el) => {
+    if (el.tagName === "WEBRTC-CAMERA") {
+      if (!el.__camZoomConfig && el.config) {
+        el.__camZoomConfig = Object.assign({}, el.config, { streams: undefined, mode: undefined, media: undefined });
+        delete el.__camZoomConfig.streams; delete el.__camZoomConfig.mode; delete el.__camZoomConfig.media;
+      }
+      patch(el);
+      try { addHistory(el); } catch (e) {}
+    }
+    if (el.shadowRoot) walk(el.shadowRoot);
+  });
+  walk(document);
+})();

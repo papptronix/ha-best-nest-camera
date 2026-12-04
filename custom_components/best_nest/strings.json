@@ -1,0 +1,205 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "BestNest",
+        "description": "Shows the Nest camera events the BestNest add-on records: a BestNest page in the sidebar and a card for your dashboards. Install and start the BestNest add-on first (Settings > Add-ons > Add-on store > Repositories: https://github.com/papptronix/ha-best-nest)."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "BestNest is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "BestNest options",
+        "description": "AI captions: pick an AI task (set up an AI provider such as OpenAI, Anthropic or Google Gemini first) and person and doorbell events on the timeline get a one-line description of the picture. The picture is sent to that provider. Leave empty for no captions.",
+        "data": {
+          "ai_task_entity": "AI task for captions (optional)",
+          "alert_views": "Alert views (how many recent alerts keep their live view and recording)",
+          "known_vehicles": "Your cars",
+          "rules": "Alert rules",
+          "security": "Alert settings",
+          "start_from": "Start the alert rules from"
+        },
+        "data_description": {
+          "known_vehicles": "Optional, for the AI: the household's cars and whose they are, e.g. \"Sam's black SUV, Alex's grey hatchback\" (or an input_text entity holding that). The AI names a matching car after its owner; it never names people.",
+          "rules": "Optional (YAML): which camera alerts when. See the README's \"Alert rules\".",
+          "security": "Optional (YAML): who's home (presence, guest), what counts as night, who gets alerts.",
+          "start_from": "Replaces the alert rules below with a ready-made set (the next page asks which cameras watch what). \"Keep\" leaves them as they are."
+        }
+      },
+      "starter": {
+        "title": "Alert rules: starting point",
+        "description": "Which cameras watch what. The rules are written for you and can be edited afterwards in the options (Alert rules).",
+        "data": {
+          "front": "Front of the house (doorbell, driveway)",
+          "yard": "Yard cameras (back, sides)",
+          "inside": "Inside cameras",
+          "doors": "Doors and locks",
+          "motion": "Motion sensors inside",
+          "notify": "Who gets the alerts",
+          "guest": "Guest switch (optional)"
+        },
+        "data_description": {
+          "front": "While away: time-sensitive (deliveries). At night while home: time-sensitive, with Snooze 1/3 hours.",
+          "yard": "While away: critical. Overnight while home: critical, unless a door was just used.",
+          "inside": "While away: critical.",
+          "doors": "Opened or unlocked while away: critical. Also tells the overnight alerts it's probably one of you.",
+          "motion": "While away: critical.",
+          "guest": "On = someone's at the house: no away alerts."
+        }
+      }
+    },
+    "error": {
+      "invalid_rules": "The alert rules or settings aren't valid (see the README's \"Alert rules\")."
+    }
+  },
+  "services": {
+    "send_alert": {
+      "name": "Send camera alert",
+      "description": "A notification with the camera's alert view: live for the first seconds, then the alert's recording with a box following what moved. With an AI task in BestNest's options, it adds what the camera sees and relabels false alarms.",
+      "fields": {
+        "camera": {
+          "name": "Camera",
+          "description": "The camera's go2rtc stream (e.g. front_yard) or its Nest camera entity."
+        },
+        "title": {
+          "name": "Title",
+          "description": "The notification's title."
+        },
+        "message": {
+          "name": "Message",
+          "description": "Its text (the AI's description goes above it)."
+        },
+        "notify": {
+          "name": "Notify",
+          "description": "Notify actions of the phones, e.g. notify.mobile_app_my_phone."
+        },
+        "critical": {
+          "name": "Critical",
+          "description": "Sound even when the phone is silenced (iOS critical alert)."
+        },
+        "describe": {
+          "name": "Describe with AI",
+          "description": "Add what the camera sees (needs an AI task in BestNest's options)."
+        },
+        "seconds": {
+          "name": "Recording length",
+          "description": "How long the alert's recording runs."
+        },
+        "url": {
+          "name": "Open on tap",
+          "description": "Where tapping the notification goes (e.g. /best-nest)."
+        },
+        "nest_media": {
+          "name": "Nest clip",
+          "description": "A nest_event's attachment.video: Nest's own clip, played first in the recording."
+        },
+        "data": {
+          "name": "More notification data",
+          "description": "Added to the notification's data, e.g. actions (buttons) or a group; the updates keep them."
+        },
+        "verify": {
+          "name": "Check for false alarms",
+          "description": "If neither AI look sees anyone (or nothing moved in the recording), relabel the alert \"Probably a false alarm\". For person alerts."
+        },
+        "level": {
+          "name": "Level",
+          "description": "critical, time-sensitive, active or passive (instead of critical)."
+        }
+      }
+    },
+    "quick_look": {
+      "name": "Quick look",
+      "description": "A few seconds of a camera as a small moving picture (media folder bestnest/.looks/<name>.webp); event bestnest_look_ready when done.",
+      "fields": {
+        "camera": {
+          "name": "Camera",
+          "description": "go2rtc stream or Nest camera entity."
+        },
+        "name": {
+          "name": "Name",
+          "description": "File name (letters, digits, _)."
+        },
+        "seconds": {
+          "name": "Seconds",
+          "description": "How long to record."
+        },
+        "follow": {
+          "name": "Follow",
+          "description": "Crop to what moved and follow it."
+        },
+        "nest_media": {
+          "name": "Nest media",
+          "description": "A Nest event's media path (/api/nest/event_media/...): the look is made from Nest's own picture of the event."
+        },
+        "motion_only": {
+          "name": "Only if something moved",
+          "description": "Keep the look only if something moved in it."
+        }
+      }
+    },
+    "warm": {
+      "name": "Warm up a camera",
+      "description": "Start a camera's stream in the background so opening it is instant.",
+      "fields": {
+        "camera": {
+          "name": "Camera",
+          "description": "go2rtc stream or Nest camera entity."
+        },
+        "seconds": {
+          "name": "Seconds",
+          "description": "How long to keep it running."
+        }
+      }
+    },
+    "alert_picture": {
+      "name": "Alert picture",
+      "description": "Make an alert view show a better picture: the recording's busiest moment (source: motion) or a camera's picture now (a camera entity).",
+      "fields": {
+        "slot": {
+          "name": "Alert view",
+          "description": "The alert view's number (01 = 1)."
+        },
+        "source": {
+          "name": "Source",
+          "description": "motion, or a camera entity."
+        }
+      }
+    },
+    "snooze": {
+      "name": "Snooze alerts",
+      "description": "Hold back the alerts that can be snoozed for a while (\"It's me\").",
+      "fields": {
+        "minutes": {
+          "name": "Minutes",
+          "description": "How long (default 15)."
+        },
+        "rule": {
+          "name": "Rule",
+          "description": "Only this rule (its id); empty = all."
+        }
+      }
+    },
+    "reset": {
+      "name": "Reset away alert",
+      "description": "Disarm the alerts until someone arrives or leaves (or the re-arm time) and fire bestnest_reset."
+    },
+    "mark_seen": {
+      "name": "Mark the timeline as seen",
+      "description": "Like the timeline card's Mark as seen: no new entries, and the cameras' last person is cleared."
+    }
+  },
+  "selector": {
+    "start_from": {
+      "options": {
+        "keep": "Keep my rules",
+        "away": "Away alerts",
+        "night": "Away + overnight",
+        "full": "Everything (away, overnight, evenings, walking around the house)"
+      }
+    }
+  }
+}

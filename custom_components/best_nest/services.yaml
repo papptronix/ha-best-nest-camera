@@ -1,0 +1,125 @@
+send_alert:
+  fields:
+    camera:
+      required: true
+      example: front_yard
+      selector:
+        text:
+    title:
+      required: true
+      example: Person in the backyard
+      selector:
+        text:
+    message:
+      selector:
+        text:
+    notify:
+      required: true
+      example: notify.mobile_app_my_phone
+      selector:
+        text:
+          multiple: true
+    critical:
+      default: false
+      selector:
+        boolean:
+    describe:
+      default: true
+      selector:
+        boolean:
+    verify:
+      default: true
+      selector:
+        boolean:
+    level:
+      selector:
+        select:
+          options: [critical, time-sensitive, active, passive]
+    seconds:
+      default: 20
+      selector:
+        number:
+          min: 5
+          max: 60
+          unit_of_measurement: s
+    url:
+      selector:
+        text:
+    nest_media:
+      selector:
+        text:
+    data:
+      example: '{"actions": [{"action": "SNOOZE", "title": "Snooze 15 min"}]}'
+      selector:
+        object:
+quick_look:
+  fields:
+    camera:
+      required: true
+      example: front_yard
+      selector:
+        text:
+    name:
+      required: true
+      example: porch_1201
+      selector:
+        text:
+    seconds:
+      default: 3
+      selector:
+        number:
+          min: 1
+          max: 20
+    follow:
+      default: true
+      selector:
+        boolean:
+warm:
+  fields:
+    camera:
+      required: true
+      example: doorbell
+      selector:
+        text:
+    seconds:
+      default: 120
+      selector:
+        number:
+          min: 10
+          max: 600
+alert_picture:
+  fields:
+    slot:
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 60
+    source:
+      required: true
+      example: motion
+      selector:
+        text:
+    nest_media:
+      selector:
+        text:
+    motion_only:
+      default: false
+      selector:
+        boolean:
+
+snooze:
+  fields:
+    minutes:
+      default: 15
+      selector:
+        number:
+          min: 0
+          max: 1440
+    rule:
+      selector:
+        text:
+
+reset:
+
+mark_seen:

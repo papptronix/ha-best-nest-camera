@@ -1,0 +1,108 @@
+#!/bin/sh
+. /tmp/bestnest.env 2>/dev/null
+. /usr/local/bin/alerts.sh
+# GET /cgi-bin/alertview?slot=<NN>: the MJPEG stream behind camera.alert_view_NN, which is what an alert notification
+# plays when pressed and held. Decided when it's opened:
+#   alert under LIVE_SECS old, or its recording isn't finished yet -> the camera live (go2rtc <stream>_mjpeg, already
+#     running since the alert, so the first frame comes at once), marked "● LIVE";
+#   older -> the alert's recording (alert_record.sh; with a yellow box following what moved), looped,
+#     in a "Recorded · <time>" pill. For the doorbell it opens
+#     with Nest's own clip of the event (slots/<NN>_clip.mp4: the recording starts when the event reaches HA,
+#     which can be after the person has gone), slowed to 4 s in an "Event · <time>" pill. If HA saved Nest's own
+#     picture of the event (<NN>_event.jpg: Nest's events reach HA late, so the recording can start after a person has
+#     walked by), each loop opens with that picture for 2 s in a "Snapshot · <time>" pill (built once, cached).
+# The labels are label.py's, drawn like the Cameras dashboard's ("● LIVE" / "Snapshot · <time>"), cached in /tmp.
+# An unused slot shows a black frame (also what the mjpeg integration's setup check gets).
+LIVE_SECS=10
+SLOTS=$ALERTS/slots
+export TZ="$(cat /tmp/tz 2>/dev/null)"
+slot=$(echo "$QUERY_STRING" | sed -n 's/.*slot=\([0-9][0-9]\).*/\1/p')
+set -- $(cat "$SLOTS/$slot" 2>/dev/null)
+src=$1; name=$2; t0=$3
+printf 'Content-Type: multipart/x-mixed-replace; boundary=frame\r\nCache-Control: no-cache\r\n\r\n'
+if [ -z "$slot" ] || [ -z "$src" ]; then
+  exec ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=black:s=640x360 -frames:v 1 -f mpjpeg -boundary_tag frame -
+fi
+live="$API/stream.mjpeg?src=$(mjsrc "$src")"
+rec=$ALERTS/${name}_rec.mp4  # H.264; older alerts have an MJPEG .mkv
+[ -s "$rec" ] || rec=$ALERTS/${name}_rec.mkv
+age=$(( $(date +%s) - ${t0:-0} ))
+if [ "$age" -lt "$LIVE_SECS" ] || [ ! -s "$rec" ]; then
+  # The live label is the same for every alert of a camera: made once, from a frame of the running stream (its width).
+  png=/tmp/alertlabel_live_$src.png
+  if [ ! -s "$png.xy" ]; then
+    f=$(mktemp /tmp/alertframe.XXXXXX)
+    curl -sf -m 4 -o "$f" "$API/frame.jpeg?src=$(mjsrc "$src")" && [ -s "$f" ] \
+      && /usr/local/bin/label.py live "$f" "$png" > "$png.xy.tmp" && mv "$png.xy.tmp" "$png.xy"
+    rm -f "$f" "$png.xy.tmp"
+  fi
+  xy=$(cat "$png.xy" 2>/dev/null)
+  [ -z "$xy" ] && exec curl -sfN "$live"  # no label: the stream as it is
+  exec ffmpeg -hide_banner -loglevel error -fflags nobuffer -probesize 32 -analyzeduration 0 -f mpjpeg -i "$live" \
+    -i "$png" -filter_complex "[0:v][1:v]overlay=${xy% *}:${xy#* }" -q:v 9 -f mpjpeg -boundary_tag frame -
+fi
+# "Recorded · 9:06 PM", or "Recorded · Oct 28 9:06 PM" from another day (the dashboard's "Snapshot · ..." format).
+when=$(date -d "@$t0" '+%I:%M %p' | sed 's/^0//')
+[ "$(date -d "@$t0" +%F)" != "$(date +%F)" ] && when="$(date -d "@$t0" '+%b %d' | sed 's/ 0/ /') $when"
+png=/tmp/alertlabel_rec_$name.png
+w=$(ffprobe -v error -select_streams v:0 -show_entries stream=width -of csv=p=0 "$rec" 2>/dev/null)
+event=$SLOTS/${slot}_event.jpg
+clip=$SLOTS/${slot}_clip.mp4
+# The replay, built once and cached per what it holds (c = Nest's clip, e = Nest's picture): Nest's clip of the event
+# first (its 10 frames slowed to 4 s, "Event · <time>"), then Nest's picture (2 s, "Snapshot · <time>"), then
+# the recording ("Recorded · <time>"). A part that arrives later (the clip can take up to a minute) makes a new one.
+tag=""; [ -s "$clip" ] && tag=c; [ -s "$event" ] && tag="${tag}e"
+view=$ALERTS/${name}_view${tag:+_$tag}.mp4  # H.264 (was MJPEG .mkv, ~6 MB each)
+[ ! -s "$view" ] && [ -s "${view%.mp4}.mkv" ] && view=${view%.mp4}.mkv
+[ "$tag" = e ] && [ ! -s "$view" ] && [ -s "$ALERTS/${name}_view.mkv" ] && view=$ALERTS/${name}_view.mkv
+if [ -n "$tag" ] && [ ! -s "$view" ]; then
+  h=$(ffprobe -v error -select_streams v:0 -show_entries stream=height -of csv=p=0 "$rec" 2>/dev/null)
+  w=${w:-960}; h=${h:-1280}; w=$((w / 2 * 2)); h=$((h / 2 * 2))  # even sizes (the transcode can be 405 wide)
+  fit="scale=$w:$h:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=$w:$h:(ow-iw)/2:(oh-ih)/2,setsar=1"
+  rxy=$(/usr/local/bin/label.py recorded "$w" "$png" "Recorded · $when" 2>/dev/null)
+  ok=1
+  if [ -s "$clip" ]; then
+    cpng=/tmp/alertlabel_clip_$name.png
+    cxy=$(/usr/local/bin/label.py recorded "$w" "$cpng" "Event · $when" 2>/dev/null) || ok=0
+  fi
+  if [ -s "$event" ]; then
+    epng=/tmp/alertlabel_snap_$name.png
+    exy=$(/usr/local/bin/label.py recorded "$w" "$epng" "Snapshot · $when" 2>/dev/null) || ok=0
+  fi
+  [ -n "$rxy" ] || ok=0
+  if [ "$ok" = 1 ]; then
+    # inputs in order: [clip, clip label], [event, event label], recording, recording label
+    args=""; i=0; graph=""; cat=""
+    if [ -s "$clip" ]; then
+      args="$args -i $clip -i $cpng"
+      graph="$graph[$i:v]setpts=4*PTS,fps=10,$fit[c0];[c0][$((i+1)):v]overlay=${cxy% *}:${cxy#* },format=yuv420p[c];"
+      cat="$cat[c]"; i=$((i+2))
+    fi
+    if [ -s "$event" ]; then
+      args="$args -loop 1 -framerate 10 -t 2 -i $event -i $epng"
+      graph="$graph[$i:v]$fit[e0];[e0][$((i+1)):v]overlay=${exy% *}:${exy#* },format=yuv420p[e];"
+      cat="$cat[e]"; i=$((i+2))
+    fi
+    args="$args -i $rec -i $png"
+    graph="$graph[$i:v]fps=10,scale=$w:$h,setsar=1[r0];[r0][$((i+1)):v]overlay=${rxy% *}:${rxy#* },format=yuv420p[r];"
+    cat="$cat[r]"; n=$(( $(echo "$cat" | tr -cd '[' | wc -c) ))
+    tmpv=$(mktemp /tmp/view.XXXXXX)
+    # $args holds only our own paths (no spaces): split on purpose.
+    timeout 60 ffmpeg -hide_banner -loglevel error -y $args -filter_complex "$graph${cat}concat=n=$n:v=1:a=0[v]" \
+      -map "[v]" -an -c:v libx264 -preset veryfast -crf 24 -g 20 -pix_fmt yuv420p -movflags +faststart -f mp4 "$tmpv" \
+      && [ -s "$tmpv" ] && mv "$tmpv" "$view"
+    rm -f "$tmpv"
+  fi
+fi
+if [ -n "$tag" ] && [ -s "$view" ]; then
+  # Old MJPEG views are copied as they are; H.264 ones become MJPEG frames for the notification (q 9 like the source).
+  case "$view" in *.mkv) exec timeout 600 ffmpeg -hide_banner -loglevel error -re -stream_loop -1 -i "$view" -an -c:v copy -f mpjpeg -boundary_tag frame - ;; esac
+  exec timeout 600 ffmpeg -hide_banner -loglevel error -re -stream_loop -1 -i "$view" -an -pix_fmt yuvj420p -q:v 9 -f mpjpeg -boundary_tag frame -
+fi
+xy=$(/usr/local/bin/label.py recorded "${w:-960}" "$png" "Recorded · $when" 2>/dev/null)
+if [ -n "$xy" ]; then
+  exec timeout 600 ffmpeg -hide_banner -loglevel error -re -stream_loop -1 -i "$rec" -i "$png" \
+    -filter_complex "[0:v]fps=10[v];[v][1:v]overlay=${xy% *}:${xy#* }" -an -pix_fmt yuvj420p -q:v 9 -f mpjpeg -boundary_tag frame -
+fi
+exec timeout 600 ffmpeg -hide_banner -loglevel error -re -stream_loop -1 -i "$rec" -an -vf fps=10 -pix_fmt yuvj420p -q:v 9 \
+  -f mpjpeg -boundary_tag frame -

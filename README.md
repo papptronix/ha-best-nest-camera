@@ -1,0 +1,249 @@
+# BestNest
+
+**Your Nest cameras, but best.** Local event history, a Nest-app-style timeline, smart alerts that play live, and
+streams that keep working, all inside Home Assistant.
+
+<p align="center"><img src="docs/screens.png" alt="BestNest on a phone: the event history, an alert playing its recording with a box following the person, and the camera timeline" width="800"></p>
+
+## Why BestNest
+
+- 🎬 **Every event, recorded at home.** Person, motion, sound, doorbell ring: each one becomes a short clip on your Home Assistant. No subscription needed for the history.
+- 🖼️ **A history like the Nest app.** Day picker, filters by camera, type and zone, and moving thumbnails that zoom in on what moved.
+- 🟨 **See the motion at a glance.** A yellow box follows whatever moved while a clip plays.
+- 🚨 **Alerts that play live.** Press and hold a notification: the camera live for the first seconds, then the event's recording with the box.
+- 🤖 **AI that checks for you** (optional). "A courier leaves a box at the door." And when it's just rain on the lens, the alert quietly becomes "Probably a false alarm".
+- 🕒 **A camera timeline card.** The latest events across all your cameras, with an unread count and one-line AI captions.
+- 📶 **Streams that keep working.** A patched go2rtc that fixes dropped Nest streams, slow starts and Safari playback.
+- 🌳 **Ignores the tree in the wind.** Learns the spots on each outdoor camera that are always moving.
+- ⚡ **Set up in minutes.** It reads your cameras from Home Assistant's Google Nest integration: no config files.
+- 🔒 **Private.** Clips stay on your Home Assistant, behind its login. Nothing leaves unless you turn on an AI feature.
+
+*Not affiliated with Google. "Nest" is a trademark of Google LLC.*
+
+## How it works
+
+BestNest has two parts that work together:
+
+- **The add-on** runs the cameras. It streams them through a patched [go2rtc](https://github.com/AlexxIT/go2rtc),
+  and whenever a Nest camera reports an event it records that camera for 20-90 seconds. Events close together share
+  one clip, like a Nest event session. Each clip gets a thumbnail, a moving preview and a track of where things moved.
+- **The integration** shows it all: a **BestNest** page in the sidebar, cards for your dashboards, alert actions,
+  sensors and a picture of each camera.
+
+No camera streams between events, so it doesn't use your internet or Google's stream limits all the time.
+
+## What you need
+
+- Home Assistant OS or Supervised (for the add-on), 2026.1 or later
+- The [Google Nest integration](https://www.home-assistant.io/integrations/nest/) set up with your cameras
+- Optional: an AI provider with an AI task (OpenAI, Anthropic, Google Gemini, Ollama...) for descriptions and captions
+
+## Install (about 5 minutes)
+
+1. **Add the add-on.** Settings → Add-ons → Add-on store → ⋮ → Repositories, add
+   `https://github.com/papptronix/ha-best-nest`, then install **BestNest** and start it.
+   It finds your Nest cameras by itself.
+2. **Add the integration.** In HACS (Settings → Marketplace), add `https://github.com/papptronix/ha-best-nest`
+   as a custom repository (Integration), download **BestNest** and restart Home Assistant.
+   Then Settings → Devices & services → Add integration → **BestNest**.
+3. **Done.** Open **BestNest** in the sidebar. Clips appear as your cameras see things.
+
+---
+
+## Using it
+
+### The history page
+
+The **BestNest** page in the sidebar is your event history: the newest clip on top, a list of events below
+("Person · Front door", "3:06 PM · 17 sec"). Tap one to play it with the yellow box. Pick a day, or filter by
+camera, by type (people, doorbell, motion and sound, doors) or by zone, so passers-by on the street can be hidden.
+Pick a camera to watch it live until you tap an event.
+
+You can also put the history on any dashboard:
+
+```yaml
+type: custom:best-nest-history-card
+```
+
+### The timeline card
+
+The latest events across all cameras, with a dot on new ones and **Mark as seen**. Tap an event to open it.
+
+```yaml
+type: custom:best-nest-timeline-card
+max: 6
+```
+
+With an AI task chosen in BestNest's options, person and doorbell events get a one-line caption.
+
+### Alerts
+
+`best_nest.send_alert` sends a notification with the camera's **alert view**: live for the first seconds, then the
+alert's recording with the box. Use it in any automation:
+
+```yaml
+action: best_nest.send_alert
+data:
+  camera: front_yard                # the camera's stream, or its Nest camera entity
+  title: Person at the front door
+  notify: [notify.mobile_app_my_phone]
+  critical: false                   # true: sounds even on silent (iOS)
+  describe: true                    # AI description (needs an AI task in the options)
+  url: /best-nest                   # where tapping opens
+  data:                             # anything else for the notification, e.g. buttons
+    actions:
+      - action: SNOOZE
+        title: Snooze 15 min
+```
+
+With `describe` on, the AI's description replaces the text a few seconds later. If the AI sees nobody, it looks again
+at the recording's busiest moment; if that shows nobody either, the alert becomes **Probably a false alarm**.
+
+### Alert rules
+
+BestNest can decide the alerts itself: which camera alerts when, how loudly, and with which buttons. Start from a
+ready-made set (Settings → Devices & services → BestNest → Configure → **Start the alert rules from**), pick which
+cameras watch the front, the yard and the inside, and your door and motion sensors:
+
+| Starting point | What you get |
+|---|---|
+| Away alerts | While nobody's home: yard and inside **critical**, the front time-sensitive (deliveries, gardeners), doors opened |
+| Away + overnight | + at night while you're home: yard critical (held back if a door was just used: probably one of you), the front time-sensitive with **Snooze 1/3 hours** |
+| Everything | + yard alerts in the evening, and **someone walking around the house** (a person on two sides within 3 minutes) |
+
+These are the author's own house rules, made generic. They're written into the options as YAML, so you can change
+anything afterwards. A rule:
+
+```yaml
+- id: yard_away
+  cameras: [backyard, side_yard]      # BestNest's camera names
+  zones: {side_yard: [Side]}          # optional: only these Nest zones count
+  events: [person]                    # person, motion, sound, ring
+  entities: []                        # or sensors: binary sensors turning on, event entities
+  when: [away]                        # away, home, night, vacation (any of them)
+  conditions: ["{{ now().hour >= 20 }}"]   # optional templates, all true
+  level: critical                     # critical, time-sensitive, active, passive (or a template)
+  quiet_when: "{{ ... }}"             # held back (e.g. a door was just used)
+  soften_when: "{{ ... }}"            # critical becomes time-sensitive
+  message: "{{ camera_name }} · Nobody's home"
+  buttons: [reset]                    # reset, its_me, snooze (15 min); snooze_hours: [1, 3] for this rule
+  cooldown: 5                         # minutes
+```
+
+Templates can use `camera`, `camera_name`, `event`, `zone`, `event_title`, `entity_id`, `entity_name`, and `away`,
+`home`, `night`, `vacation`, `snoozed`. The settings say who's home (`presence`, default `zone.home`; `guest`), what
+counts as `night` (a template) and who gets the alerts (`notify`).
+
+Switches and buttons: **Alerts disarmed** (re-arms itself when someone arrives or leaves, and at 6 AM), **Vacation
+mode**, **AI alert descriptions**, **AI false-alarm check**, **Snooze alerts 15 min**, **Reset away alert**.
+`sensor.bestnest_security` says what's on: Disarmed, Guest home, Vacation, Away, Night or Home. Every rule that
+triggers fires the event `bestnest_alerted` (`rule`, `sent`, `level`, ...), so your own automations can turn on
+lights or sirens, even when the notification itself was held back.
+
+### The camera card
+
+```yaml
+type: custom:best-nest-camera-card
+camera: front_yard        # BestNest's name for the camera
+name: Front yard          # optional
+```
+
+It shows the camera's last picture with "Snapshot · 9:41 PM" until the stream starts, then "● LIVE", in the camera's
+own shape from the start (no jump when the video arrives). Grey or frozen frames are never passed off as live: the
+snapshot and a spinner show instead, and a stream frozen for 12 seconds reconnects. It starts WebRTC alone (an MSE
+fallback only when that fails), has a history button (a tap on the video does the same), and on an iPhone its full
+screen has pinch zoom. It uses the [WebRTC Camera card](https://github.com/AlexxIT/WebRTC) when it's installed (best),
+else Home Assistant's own live view.
+
+### AI watches
+
+With an AI task in the options, set in the alert settings:
+
+```yaml
+package: {camera: doorbell, door: binary_sensor.front_door_lock, notify: [notify.mobile_app_my_phone]}
+garage: {camera: garage, door: binary_sensor.garage_door, notify: [notify.mobile_app_my_phone]}
+```
+
+- **Package at the door**: someone at the door who looks like a courier → a look at the porch 90 seconds later; a
+  package there turns on `binary_sensor.bestnest_package_at_the_door` and sends a quiet note with the picture. It notices
+  when it's picked up (and tells you if nobody opened the door), and reminds you after dark if it's still there.
+- **Garage left open**: someone leaves while the garage door is open and it's still open 2 minutes later → a note
+  written by the AI from a look inside: who left, when, and which of your cars are still there.
+
+### Timeline extras
+
+While you're away or asleep (the alert settings' `away` / `night`), people and doorbell rings get a timeline entry at
+once with a 3-second **quick look** that zooms in on what moved, doors too (`doors: {entity: {name, cameras}}`), each
+with an AI caption. People outside the zones that count (`zones: {front_yard: [Front - Close]}`, e.g. on the street)
+get only a look, kept 30 minutes. The last person each camera saw stays as `camera.bestnest_<camera>_last_person` until
+someone gets home. Actions: `best_nest.mark_seen`.
+
+### Other actions
+
+| Action | What it does |
+|---|---|
+| `best_nest.quick_look` | A few seconds of a camera as a small moving picture (`media/bestnest/.looks/<name>.webp`), cropped to what moved |
+| `best_nest.warm` | Starts a camera's stream in the background, so opening it is instant (doorbells warm up by themselves on a person or a ring) |
+| `best_nest.alert_picture` | Gives an alert a better picture: the recording's busiest moment, or another camera's picture |
+
+### Entities
+
+| Entity | What it is |
+|---|---|
+| `sensor.bestnest_last_event` | When the last clip was saved (and which camera) |
+| `sensor.bestnest_timeline` | How many events are new since "Mark as seen"; the latest ones in its attributes |
+| `camera.bestnest_<camera>_snapshot` | Each camera's latest picture, a poster while a live stream starts (`snapshot_time` attribute) |
+| `camera.bestnest_<camera>_last_person` | The last person the camera saw while you were away or asleep (a moving picture) |
+| `camera.bestnest_alert_view_01...` | The alert views (hidden; the notifications use them) |
+| `sensor.bestnest_security` | Which alerts are on: Disarmed, Guest home, Vacation, Away, Night, Home |
+| `switch.bestnest_alerts_disarmed`, `switch.bestnest_vacation_mode`, `switch.bestnest_ai_alert_descriptions`, `switch.bestnest_ai_false_alarm_check` | The alert switches |
+| `button.bestnest_snooze_15_min`, `button.bestnest_reset_away_alert` | "It's me" and the away reset |
+| `binary_sensor.bestnest_package_at_the_door` | The package watch |
+
+---
+
+## Add-on options
+
+| Option | Default | What it does |
+|---|---|---|
+| `record` | `away` | `away`: only while nobody's home (`zone.home` is 0). `always`, or `never` |
+| `keep_days` | 14 | Days of clips to keep (the oldest go first if the disk gets under 3 GB free) |
+| `go2rtc` | `auto` | `auto`: use a go2rtc that's already running (the go2rtc add-on, Frigate's), else start BestNest's own. Or `built_in` / `external` |
+| `go2rtc_config` | empty | Empty: BestNest writes go2rtc's config from your Google Nest integration. Or the path of your own config |
+| `cameras` | empty | Only if a camera isn't matched by name: `{device: <Nest device name>, stream: <go2rtc stream>}` |
+| `mask_cameras` | empty | Outdoor cameras whose always-moving spots (a tree in the wind) are learned and ignored |
+| `door_triggers` | empty | Also record when a door opens or a lock unlocks: `{entity, stream, name, kind: open or unlock}` |
+| `snapshots` | on | Save each camera's picture while someone watches it (posters) |
+| `warm_doorbell` | on | Start a doorbell's stream when someone's at the door |
+
+## Integration options
+
+| Option | What it does |
+|---|---|
+| AI task | For alert descriptions and timeline captions. The picture is sent to that AI provider |
+| Alert views | How many recent alerts keep their live view and recording (default 10) |
+
+## The patched go2rtc
+
+[go2rtc](https://github.com/AlexxIT/go2rtc) by AlexxIT, built from its official source with the fixes in
+[`best_nest/patches`](best_nest/patches) for Nest cameras:
+
+- Nest streams that bound to an empty duplicate receiver (go2rtc #2386; fix by Roman Kamyk, PR #2480)
+- The MP4 start built from the video itself (Safari playback errors)
+- Keyframe requests when a viewer joins or a packet is lost (a picture sooner)
+- Sessions that are kept extended, and redialled when Google drops them
+- Timeouts and retries for Google's API, and a guard against a crash when a viewer leaves
+
+## Privacy
+
+Clips, pictures and alerts are stored in Home Assistant's media folder (`media/bestnest`) and served behind its login.
+Nothing is uploaded. The only exception is the optional AI: with an AI task chosen, the alert's picture (and, for
+captions, the event's thumbnail) is sent to that provider.
+
+## Credits
+
+[go2rtc](https://github.com/AlexxIT/go2rtc) by Alexey Khit (MIT). Nest duplicate-receiver fix by Roman Kamyk.
+
+## Licence
+
+MIT

@@ -1,0 +1,28 @@
+#!/bin/sh
+. /tmp/bestnest.env 2>/dev/null
+# GET /cgi-bin/history?s=<stream>&t=<event epoch>&k=<kind>&z=<zone slug>&id=<event id>[&nest=<url-encoded HA path of the
+#     Nest event media>][&mode=nest][&keep=<days>]: starts history.sh in the background and returns at once (Home
+#     Assistant's downloader gives up on slow responses). For manual runs; BestNest's recorder calls history.sh itself.
+# GET /cgi-bin/history?mode=previews (or repreviews): the moving thumbnails missing from the saved clips (all again).
+printf 'Content-Type: text/plain\r\n\r\n'
+q() { echo "$QUERY_STRING" | tr '&' '\n' | sed -n "s/^$1=//p" | head -1; }
+s=$(q s | tr -cd 'a-z_')
+t=$(q t | tr -cd '0-9')
+k=$(q k | tr -cd 'a-z')
+z=$(q z | tr -cd 'A-Za-z0-9-' | cut -c1-40)
+id=$(q id | tr -cd 'A-Za-z0-9' | cut -c1-80)
+mode=$(q mode | tr -cd 'a-z')
+keep=$(q keep | tr -cd '0-9')
+days=$(q days | tr -cd '0-9,-' | cut -c1-200)   # mode=masks: learn from these day folders only (seeding)
+# URL-decode, then allow only what a Nest media path can contain (it must be one of HA's /api/nest/event_media/ paths).
+nest=$(q nest | sed 's/%2[Ff]/\//g; s/%3[Dd]/=/g; s/%2[Bb]/+/g' | tr -cd 'A-Za-z0-9/_=+-')
+case "$nest" in /api/nest/event_media/*) ;; *) nest="-" ;; esac
+if [ "$mode" = previews ] || [ "$mode" = repreviews ] || [ "$mode" = masks ]; then
+  setsid /usr/local/bin/history.sh - 0 - - - - "$mode" 14 "$days" </dev/null >/dev/null 2>&1 &
+  echo queued; exit 0
+fi
+if [ -z "$s" ] || [ -z "$k" ]; then echo "missing s or k"; exit 0; fi
+[ -n "$z" ] || z=-
+{ [ -n "$keep" ] && [ "$keep" -ge 1 ] && [ "$keep" -le 60 ]; } || keep=14
+setsid /usr/local/bin/history.sh "$s" "${t:-0}" "$k" "$z" "$id" "$nest" "$mode" "$keep" </dev/null >/dev/null 2>&1 &
+echo queued

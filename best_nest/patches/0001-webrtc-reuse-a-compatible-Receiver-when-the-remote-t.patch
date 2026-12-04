@@ -1,0 +1,65 @@
+From 9195e5ff528f7a9c2ddb52ee9eeb9d6d634dd5b2 Mon Sep 17 00:00:00 2001
+From: Roman Kamyk <git@kamyk.me>
+Date: Thu, 10 Sep 2026 16:15:33 -0700
+Subject: [PATCH 1/6] webrtc: reuse a compatible Receiver when the remote
+ transmits on another payload type
+
+A remote peer may answer one media with several payload types and then
+transmit on one that is not the first. Google Nest (SDM) does this for
+H264: it answers go2rtc's offer with two H264 payload types and streams
+on the second. A consumer that attaches before the first RTP packet
+arrives already holds a Receiver for the first codec; OnTrack then
+resolves the transmitted payload type to a different *Codec, the exact
+pointer lookup in Conn.GetTrack misses, and a second Receiver is created
+that no consumer is wired to. Every cold consumer starves while a
+consumer attached later binds to the fed Receiver and works.
+
+Fall back to an existing Receiver of the same Media whose codec matches
+(same name, clock rate and channels, per Codec.Match) and adopt the
+transmitted codec on it. A switch to a different codec still gets its
+own Receiver, as before.
+
+Measured on a first-generation Nest Doorbell (wired) through the nest:
+source: before, a consumer attached at dial time received 0 bytes in
+40 s while one attached 12 s later received video within 1.2 s; after,
+the cold consumer receives video with a first byte at 5-6 s (ICE plus
+first keyframe) and /api/streams shows one video Receiver with the
+consumer as its child.
+
+Fixes #2389, fixes #2386. Same mechanism as #2375, with the codec
+compatibility guard suggested in its review.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ pkg/webrtc/producer.go | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/pkg/webrtc/producer.go b/pkg/webrtc/producer.go
+index 32e958e..775fa71 100644
+--- a/pkg/webrtc/producer.go
++++ b/pkg/webrtc/producer.go
+@@ -33,6 +33,21 @@ func (c *Conn) GetTrack(media *core.Media, codec *core.Codec) (*core.Receiver, e
+ 	case core.ModePassiveProducer, core.ModeActiveProducer:
+ 		// Passive producers: OBS Studio via WHIP or Browser
+ 		// Active producers: go2rtc as WebRTC client or WebTorrent
++		//
++		// The remote may answer one media with several payload types and then
++		// transmit on one that is not the first (Google Nest/SDM answers an
++		// H264 offer with two payload types and streams on the second). A
++		// consumer that attached before the first RTP packet already owns a
++		// Receiver for the first codec, so OnTrack must reuse it instead of
++		// creating a second Receiver that no consumer is wired to. Only a
++		// compatible codec is adopted (same name, clock rate and channels);
++		// a switch to a different codec still gets its own Receiver.
++		for _, track := range c.Receivers {
++			if track.Media == media && track.Codec.Match(codec) {
++				track.Codec = codec
++				return track, nil
++			}
++		}
+ 
+ 	default:
+ 		panic(core.Caller())
+-- 
+2.50.1 (Apple Git-155)
+

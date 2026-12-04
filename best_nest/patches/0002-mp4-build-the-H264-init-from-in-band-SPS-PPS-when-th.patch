@@ -1,0 +1,234 @@
+From ac531f5cbec27b77110e9d609308f4aa22c48005 Mon Sep 17 00:00:00 2001
+From: EP <papptronix@gmail.com>
+Date: Sun, 18 Oct 2026 22:29:41 -0700
+Subject: [PATCH 2/6] mp4: build the H264 init from in-band SPS/PPS when the
+ SDP has none
+
+Nest WebRTC answers carry no sprop-parameter-sets, so MSE/MP4 consumers got an
+init segment with a dummy 128x96 baseline SPS and a baseline codec string while
+the stream is High profile and changes resolution (640x368 -> 1920x1088).
+Safari fails with MEDIA_ERR_DECODE. Wait (max 10 s) for the first keyframe and
+use its SPS/PPS for the MIME type and init segment; MSE consumers get a new
+init segment when the SPS/PPS change mid-stream. A keyframe can carry stale
+parameter sets ahead of the ones it uses, so the last SPS/PPS win and the stale
+ones are dropped from the sample.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ internal/mp4/ws.go  |  11 ++--
+ pkg/mp4/consumer.go | 125 +++++++++++++++++++++++++++++++++++++++++++-
+ 2 files changed, 132 insertions(+), 4 deletions(-)
+
+diff --git a/internal/mp4/ws.go b/internal/mp4/ws.go
+index c1afac2..413ed44 100644
+--- a/internal/mp4/ws.go
++++ b/internal/mp4/ws.go
+@@ -2,6 +2,7 @@ package mp4
+ 
+ import (
+ 	"errors"
++	"time"
+ 
+ 	"github.com/AlexxIT/go2rtc/internal/api"
+ 	"github.com/AlexxIT/go2rtc/internal/api/ws"
+@@ -24,6 +25,7 @@ func handlerWSMSE(tr *ws.Transport, msg *ws.Message) error {
+ 
+ 	cons := mp4.NewConsumer(medias)
+ 	cons.FormatName = "mse/fmp4"
++	cons.Reinit = true
+ 	cons.WithRequest(tr.Request)
+ 
+ 	if err := stream.AddConsumer(cons); err != nil {
+@@ -31,9 +33,12 @@ func handlerWSMSE(tr *ws.Transport, msg *ws.Message) error {
+ 		return err
+ 	}
+ 
+-	tr.Write(&ws.Message{Type: "mse", Value: mp4.ContentType(cons.Codecs())})
+-
+-	go cons.WriteTo(tr.Writer())
++	go func() {
++		// the MIME type needs the real H264 profile (from the first keyframe if the SDP has no SPS)
++		cons.WaitParameterSets(10 * time.Second)
++		tr.Write(&ws.Message{Type: "mse", Value: mp4.ContentType(cons.Codecs())})
++		_, _ = cons.WriteTo(tr.Writer())
++	}()
+ 
+ 	tr.OnClose(func() {
+ 		stream.RemoveConsumer(cons)
+diff --git a/pkg/mp4/consumer.go b/pkg/mp4/consumer.go
+index 3484986..cc00c1b 100644
+--- a/pkg/mp4/consumer.go
++++ b/pkg/mp4/consumer.go
+@@ -1,9 +1,11 @@
+ package mp4
+ 
+ import (
++	"bytes"
+ 	"errors"
+ 	"io"
+ 	"sync"
++	"time"
+ 
+ 	"github.com/AlexxIT/go2rtc/pkg/aac"
+ 	"github.com/AlexxIT/go2rtc/pkg/core"
+@@ -23,6 +25,15 @@ type Consumer struct {
+ 	Rotate int `json:"-"`
+ 	ScaleX int `json:"-"`
+ 	ScaleY int `json:"-"`
++
++	// Reinit sends a new init segment when the in-band H264 SPS/PPS change (MSE only:
++	// a plain MP4 file can't have a second moov).
++	Reinit bool `json:"-"`
++
++	// ready is closed once every H264 track knows its real SPS/PPS. Sources like Nest WebRTC
++	// don't put sprop-parameter-sets in the SDP, so the init segment must wait for the first keyframe.
++	ready     chan struct{}
++	readyOnce sync.Once
+ }
+ 
+ func NewConsumer(medias []*core.Media) *Consumer {
+@@ -69,8 +80,9 @@ func (c *Consumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
+ 	switch track.Codec.Name {
+ 	case core.CodecH264:
+ 		handler.Handler = func(packet *rtp.Packet) {
++			keyframe := h264.IsKeyframe(packet.Payload)
+ 			if !c.start {
+-				if !h264.IsKeyframe(packet.Payload) {
++				if !keyframe {
+ 					return
+ 				}
+ 				c.start = true
+@@ -78,6 +90,9 @@ func (c *Consumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
+ 
+ 			// important to use Mutex because right fragment order
+ 			c.mu.Lock()
++			if keyframe {
++				packet.Payload = c.updateParameterSets(codec, packet.Payload)
++			}
+ 			b := c.muxer.GetPayload(trackID, packet)
+ 			if n, err := c.wr.Write(b); err == nil {
+ 				c.Send += n
+@@ -164,12 +179,120 @@ func (c *Consumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
+ 	return nil
+ }
+ 
++// updateParameterSets takes SPS/PPS from a keyframe when the codec has none (or they changed).
++// A keyframe can carry stale parameter sets before the ones it uses (Nest sends the old resolution's
++// SPS/PPS ahead of the new one), so the last SPS and PPS win and the stale ones are removed.
++// Returns the keyframe to mux. Must be called with c.mu locked.
++func (c *Consumer) updateParameterSets(codec *core.Codec, avcc []byte) []byte {
++	var sps, pps []byte
++	var other [][]byte
++	for _, nalu := range h264.SplitNALU(avcc) {
++		if len(nalu) < 5 {
++			continue
++		}
++		switch h264.NALUType(nalu) {
++		case h264.NALUTypeSPS:
++			sps = nalu
++		case h264.NALUTypePPS:
++			pps = nalu
++		default:
++			other = append(other, nalu)
++		}
++	}
++	if sps == nil || pps == nil {
++		return avcc
++	}
++
++	// SPS, PPS and the rest of the access unit, all in AVCC (length-prefixed) form
++	avcc = append(append([]byte{}, sps...), pps...)
++	for _, nalu := range other {
++		avcc = append(avcc, nalu...)
++	}
++
++	newSPS, newPPS := sps[4:], pps[4:]
++	oldSPS, oldPPS := h264.GetParameterSet(codec.FmtpLine)
++	if bytes.Equal(newSPS, oldSPS) && bytes.Equal(newPPS, oldPPS) {
++		return avcc
++	}
++
++	first := len(oldSPS) == 0
++	codec.FmtpLine = h264.GetFmtpLine(avcc[:len(sps)+len(pps)])
++
++	if first {
++		c.markReady()
++	} else if c.Reinit && c.isReady() {
++		// resolution/profile changed mid-stream: MSE accepts a new init segment before the keyframe
++		if init, err := c.muxer.GetInit(); err == nil {
++			if n, err := c.wr.Write(init); err == nil {
++				c.Send += n
++			}
++		}
++	}
++
++	return avcc
++}
++
++func (c *Consumer) readyChan() chan struct{} {
++	c.readyOnce.Do(func() { c.ready = make(chan struct{}) })
++	return c.ready
++}
++
++func (c *Consumer) markReady() {
++	ch := c.readyChan()
++	select {
++	case <-ch:
++	default:
++		close(ch)
++	}
++}
++
++func (c *Consumer) isReady() bool {
++	select {
++	case <-c.readyChan():
++		return true
++	default:
++		return false
++	}
++}
++
++// WaitParameterSets waits until every H264 track has real SPS/PPS (from the SDP or the first
++// keyframe), so Codecs() and the init segment describe the actual stream. Returns at once when no
++// track needs it, or after the timeout (then the old dummy SPS is used).
++func (c *Consumer) WaitParameterSets(timeout time.Duration) {
++	c.mu.Lock()
++	need := false
++	for _, sender := range c.Senders {
++		if sender.Codec.Name == core.CodecH264 {
++			if sps, _ := h264.GetParameterSet(sender.Codec.FmtpLine); len(sps) == 0 {
++				need = true
++			}
++		}
++	}
++	if !need {
++		c.markReady()
++	}
++	ch := c.readyChan()
++	c.mu.Unlock()
++
++	select {
++	case <-ch:
++	case <-time.After(timeout):
++		c.mu.Lock()
++		c.markReady()
++		c.mu.Unlock()
++	}
++}
++
+ func (c *Consumer) WriteTo(wr io.Writer) (int64, error) {
+ 	if len(c.Senders) == 1 && c.Senders[0].Codec.IsAudio() {
+ 		c.start = true
+ 	}
+ 
++	c.WaitParameterSets(10 * time.Second)
++
++	c.mu.Lock()
+ 	init, err := c.muxer.GetInit()
++	c.mu.Unlock()
+ 	if err != nil {
+ 		return 0, err
+ 	}
+-- 
+2.50.1 (Apple Git-155)
+

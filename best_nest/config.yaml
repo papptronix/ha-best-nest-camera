@@ -1,0 +1,45 @@
+name: BestNest
+version: "0.6.2"
+slug: best_nest
+description: >-
+  Local event history for Nest cameras: every person, motion, sound or doorbell event recorded as a short clip with a
+  moving thumbnail, plus a patched go2rtc that keeps Nest streams working. Not affiliated with Google.
+url: https://github.com/papptronix/ha-best-nest
+arch: [aarch64, amd64]
+init: false
+startup: services
+boot: auto
+host_network: true
+homeassistant_api: true
+map:
+  - homeassistant_config:ro
+  - media:rw
+options:
+  go2rtc: auto
+  go2rtc_config: ""
+  go2rtc_url: http://127.0.0.1:1984
+  record: away
+  keep_days: 14
+  cameras: []
+  mask_cameras: []
+  snapshots: true
+  warm_doorbell: true
+  door_triggers: []
+schema:
+  go2rtc: list(auto|built_in|external)
+  go2rtc_config: str?
+  go2rtc_url: url
+  record: list(away|always|never)
+  keep_days: int(1,60)
+  cameras:
+    - device: str
+      stream: str
+  mask_cameras:
+    - str
+  snapshots: bool
+  warm_doorbell: bool
+  door_triggers:
+    - entity: str
+      stream: str
+      name: str
+      kind: list(open|unlock)?

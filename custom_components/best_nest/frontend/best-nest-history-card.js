@@ -1,0 +1,905 @@
+// BestNest history card: the Nest camera events BestNest recorded, with their clips, laid out like the Nest app's event
+// list: the clip on top, a "Today" day picker and a filter button under it, then one rounded card per event (square
+// picture, "Person · <zone>", "3:06 PM · 17 sec"; on a day with more than one camera the camera comes first).
+// The square picture moves: the add-on's preview.sh makes a 1.5 s loop of the moment with the most movement, cropped to
+// a square that follows it (the still when nothing moved). While a clip plays, a yellow box follows what moved in it
+// (the add-on's boxes.sh saves where things moved 4 times a second, .boxes.svg; the card draws the box every frame).
+// Files: the media folder local/<root>/<YYYY-MM-DD>/, named
+//   <HHMMSS>.<stream>.<kinds>.<zones>.<late s>.<length s>.<m1|m0>.{jpg,mp4,nest.mp4,webp,boxes.svg,nest.boxes.svg}
+// A day is one media_source/browse_media call; pictures and clips load through signed paths (behind Home Assistant's
+// login). <sensor> changes whenever the add-on adds a file, and the card refreshes that day.
+// A camera's own timeline: with a camera picked (its chip, or <url_path>?camera=<stream>) the player shows that camera
+// live (when the WebRTC Camera card is installed) until an event is tapped. &day=<YYYY-MM-DD>&event=<file base> opens
+// one event.
+// Config (all optional; the BestNest integration supplies them, best_nest/config): root, sensor, keep_days, cameras
+// {stream: name} (filter order), zones {file slug: Nest's zone name} (filter order), live {stream: webrtc-camera card
+// config}, fill (the card fills the screen, the list scrolls), scope (when it records, shown under the list),
+// url_path (the page the card lives on, for links).
+
+const FILE_RE = /^(\d{2})(\d{2})(\d{2})\.([a-z_]+)\.([a-z,]+)\.([A-Za-z0-9,-]+)\.(\d+)\.(\d+)\.(m[01])\.(jpg|mp4|nest\.mp4|webp|boxes\.svg|nest\.boxes\.svg)$/;
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const PRIORITY = ["ring", "person", "open", "unlock", "motion", "sound", "test"];
+const GROUP = { ring: "ring", person: "person", open: "door", unlock: "door", motion: "other", sound: "other", test: "other" };
+const GROUP_ORDER = ["person", "ring", "door", "other"];
+const GROUP_LABEL = { person: "People", ring: "Doorbell", door: "Doors", other: "Motion & sound" };
+const signed = new Map();   // media path -> {path, exp}; kept for the app session, so pictures come from the browser cache
+const dayCache = new Map(); // "<root>/<day>" -> items
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const words = (slug) => slug.replace(/-/g, " ");
+const dur = (s) => (s >= 60 ? `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} sec` : ""}` : `${s} sec`);
+const timeOf = (d, sec) => d.toLocaleTimeString([], sec ? { hour: "numeric", minute: "2-digit", second: "2-digit" } : { hour: "numeric", minute: "2-digit" });
+const NOZONE = "-";   // the zone filter's "outside every zone"
+const EXT_KEY = { "nest.mp4": "nest", "boxes.svg": "boxes", "nest.boxes.svg": "nestboxes" };
+
+// The box at time t of a clip, from its moments [[t, x1, y1, x2, y2], ...] (fractions of the picture): between two
+// moments at most 0.75 s apart, interpolated; held 0.5 s after the last one; from 1/8 s before the first. Drawn as the
+// span from 0.06 s before to 0.06 s after (boxSpan), so it stretches along the movement (as follow.sh's box_filters).
+function boxSpan(b, t) {
+  const p = boxAt(b, t - 0.06), q = boxAt(b, t + 0.06);
+  if (!p || !q) return p || q;
+  return [t, Math.min(p[1], q[1]), Math.min(p[2], q[2]), Math.max(p[3], q[3]), Math.max(p[4], q[4])];
+}
+
+function boxAt(b, t) {
+  let lo = null, hi = null;
+  for (const m of b) { if (m[0] <= t) lo = m; else { hi = m; break; } }
+  if (lo && hi && hi[0] - lo[0] <= 0.75) { const u = (t - lo[0]) / (hi[0] - lo[0]); return lo.map((v, k) => v + u * (hi[k] - v)); }
+  if (lo && t - lo[0] <= 0.5) return lo;
+  if (hi && hi[0] - t <= 0.125) return hi;
+  return null;
+}
+
+const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+function parse(day, files) {
+  const by = new Map();
+  for (const f of files) {
+    const m = FILE_RE.exec(f);
+    if (!m) continue;
+    const base = f.slice(0, f.length - m[10].length - 1);
+    let it = by.get(base);
+    if (!it) {
+      const kinds = m[5].split(",").filter(Boolean);
+      const zs = m[6] === "-" ? [] : m[6].split(",").filter(Boolean);
+      const kind = PRIORITY.find((k) => kinds.includes(k)) || kinds[0] || "test";
+      it = {
+        base, day, kinds, kind, group: GROUP[kind] || "other",
+        t: new Date(`${day}T${m[1]}:${m[2]}:${m[3]}`), s: m[4],
+        doors: zs.filter((z) => z.startsWith("D-")).map((z) => words(z.slice(2))),
+        zones: zs.filter((z) => !z.startsWith("D-")),   // slugs (Front-Close); names via _zoneName
+        late: +m[7], len: +m[8], moving: m[9] === "m1", jpg: null, mp4: null, nest: null, webp: null, boxes: null, nestboxes: null,
+      };
+      by.set(base, it);
+    }
+    it[EXT_KEY[m[10]] || m[10]] = f;
+  }
+  for (const it of by.values()) it.missed = missedOf(it);
+  return [...by.values()].filter((i) => i.jpg || i.mp4).sort((a, b) => b.t - a.t);
+}
+
+// A recording that caught nothing: it starts only once Nest's event reaches HA and the stream is up (4-6 s after Nest
+// saw someone, sometimes 16+ s), and a passer-by is gone by then. No moving picture (nothing moved, the learned masks
+// aside) and no Nest clip of its own: its row is dimmed and says so.
+function missedOf(it) {
+  return !!it.mp4 && !it.nest && !it.webp && it.kinds.some((k) => ["person", "ring", "motion", "sound"].includes(k));
+}
+const missedText = (it) => (it.kinds.includes("person") || it.kinds.includes("ring") ? "gone before recording" : "nothing moving by then");
+
+function title(it) {
+  const door = it.doors[0] || "Door";
+  const name = { ring: "Doorbell rang", person: "Person", open: `${door} opened`, unlock: `${door} unlocked`,
+                 motion: "Motion", sound: "Sound", test: "Test" };
+  return PRIORITY.filter((k) => it.kinds.includes(k)).slice(0, 2).map((k) => name[k]).join(" · ");
+}
+
+class BestNestHistoryCard extends HTMLElement {
+  setConfig(c) {
+    this._own = { ...c };   // what the dashboard set; the rest comes from the integration
+    this.c = { root: "bestnest", sensor: "sensor.bestnest_last_event", keep_days: 14, cameras: {}, zones: {}, fill: true,
+               url_path: "best-nest", ...c };
+    this.toggleAttribute("fill", !!this.c.fill);
+    this._cam = null;   // camera filter (null = all)
+    this._kind = null;  // event type filter (a GROUP, null = all)
+    this._zone = null;  // zone filter (a slug, NOZONE = outside every zone, null = all)
+    this._onLoc = () => this._fromUrl();
+  }
+
+  connectedCallback() {
+    window.addEventListener("location-changed", this._onLoc);
+    window.addEventListener("popstate", this._onLoc);
+    if (this._hass) { this._fromUrl(); this._render(); }
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener("location-changed", this._onLoc);
+    window.removeEventListener("popstate", this._onLoc);
+    this._hideLive();   // leaving the page stops the live stream (a handed-over card goes home)
+    this._src = null;
+    this._urlKey = null;  // coming back through a camera's history icon applies that camera again
+  }
+
+  // ?camera=<stream>[&day=<YYYY-MM-DD>&event=<file base>]: that camera's timeline (live on top), or one of its events.
+  _fromUrl() {
+    if (!location.pathname.includes(`/${this.c.url_path || "best-nest"}`)) return;
+    const q = new URLSearchParams(location.search), key = location.search;
+    if (key === this._urlKey) return;
+    this._urlKey = key;
+    const cam = (q.get("camera") || "").toLowerCase();
+    if (!/^[a-z_]+$/.test(cam)) {
+      // Opened plainly (the sidebar) after a camera's timeline: all cameras again.
+      if (this._fromNav) {
+        this._fromNav = false; this._cam = null; this._picked = false;
+        if (this.$back) this.$back.hidden = true;
+        if (this._days) this._render();
+      }
+      return;
+    }
+    this._cam = cam; this._kind = null; this._zone = null; this._picked = false;
+    this._fromNav = true;
+    const day = q.get("day"), ev = q.get("event");
+    if (day && DAY_RE.test(day)) {
+      this._pendingEvent = ev || null;
+      if (this._days && day !== this._day) { this._day = day; this._items = dayCache.get(`${this.c.root}/${day}`) || []; this._loadDay(day, true); }
+      else if (!this._days) this._day = day;
+    }
+    if (this.$back) this.$back.hidden = false;
+    if (this._days) { this._render(); this._openPending(); }
+  }
+
+  _openPending() {
+    const ev = this._pendingEvent;
+    if (ev && (this._items || []).some((i) => i.base === ev)) { this._pendingEvent = null; this._open(ev); }
+  }
+
+  getCardSize() { return 12; }
+
+  set hass(h) {
+    const first = !this._hass;
+    this._hass = h;
+    if (!this._root) this._build();
+    this.toggleAttribute("dark", !!(h.themes && h.themes.darkMode));
+    if (this._liveEl) this._liveEl.hass = h;
+    if (first) {
+      // Camera names, zone names, how long clips are kept: from the BestNest integration (anything the dashboard set wins).
+      this._ws({ type: "best_nest/config" }).then((r) => {
+        for (const [k, v] of Object.entries(r || {})) if (!(k in this._own)) this.c[k] = v;
+        if (this._days) this._render();
+      }).catch(() => {}).finally(() => { this._fromUrl(); this._loadDays(); });
+    }
+    const st = h.states[this.c.sensor];
+    const sig = st ? `${st.state}|${st.attributes.day || ""}` : "";
+    if (this._sig !== undefined && sig !== this._sig) this._changed(st);
+    this._sig = sig;
+  }
+
+  // ---------- skeleton ----------
+  _build() {
+    const r = (this._root = this.attachShadow({ mode: "open" }));
+    r.innerHTML = `<style>
+      :host { display: block; --bg: rgba(255,255,255,.62); --bg-sel: rgba(255,255,255,.95); --blur: blur(18px) saturate(1.4); }
+      :host([dark]) { --bg: rgba(255,255,255,.08); --bg-sel: rgba(255,255,255,.2); }
+      /* Own frosted backgrounds: in a panel view HA makes --ha-card-background transparent. */
+      .wrap { display: flex; flex-direction: column; max-width: 720px; margin: 0 auto; }
+      :host([fill]) .wrap { height: calc(100dvh - var(--header-height, 56px) - 8px - env(safe-area-inset-bottom, 0px)); }
+      button { font: inherit; color: inherit; }
+      ha-icon { --mdc-icon-size: 20px; display: inline-flex; }
+
+      .player { padding: 8px 12px 0; flex: 0 0 auto; }
+      .player[hidden] { display: none; }
+      .frame { position: relative; background: #000; border-radius: 18px; overflow: hidden; aspect-ratio: 16 / 9;
+               max-height: 42vh; margin: 0 auto; }
+      .frame.portrait { aspect-ratio: 3 / 4; }
+      .frame video, .frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+      .frame img { object-fit: cover; }
+      .frame img:not(.ok) { visibility: hidden; }
+      .frame [hidden] { display: none; }
+      .mbox { position: absolute; left: 0; top: 0; box-sizing: border-box; border: 2px solid #ffd60a; border-radius: 5px;
+              box-shadow: 0 0 0 1px rgba(0,0,0,.45), inset 0 0 0 1px rgba(0,0,0,.3); pointer-events: none; will-change: transform; }
+      .pill { position: absolute; left: 12px; top: 12px; font-size: 13px; color: #fff; background: rgba(0,0,0,.45);
+              border-radius: 14px; padding: 4px 11px; pointer-events: none; -webkit-backdrop-filter: blur(8px);
+              backdrop-filter: blur(8px); }
+      .pill:empty { display: none; }
+      .frame webrtc-camera { position: absolute; inset: 0; display: block; }
+      .frame .bnlive { position: absolute; inset: 0; display: block; overflow: hidden; }
+      .livebtn { position: absolute; right: 12px; top: 12px; z-index: 3; border: 0; font-size: 13px; font-weight: 600; color: #fff;
+                 background: rgba(0,0,0,.45); border-radius: 14px; padding: 5px 12px; cursor: pointer; -webkit-backdrop-filter: blur(8px);
+                 backdrop-filter: blur(8px); }
+      .livebtn[hidden] { display: none; }
+      /* Our labels fade with the browser's own video controls. The browser doesn't say when its controls fade, so _ctl* re-runs WebKit's own rules
+         (modern-media-controls auto-hide-controller.js); on iPhone/iPad they sit just below its top buttons. */
+      .pill { z-index: 3; }
+      .pill, .livebtn { transition: opacity .25s; }
+      .frame.faded .pill, .frame.faded .livebtn { opacity: 0; pointer-events: none; }
+      .frame.ios .pill, .frame.ios .livebtn { top: 36px; }
+      .play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 60px; height: 60px;
+              border-radius: 50%; border: 0; background: rgba(255,255,255,.22); color: #fff; cursor: pointer; display: flex;
+              align-items: center; justify-content: center; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+      .play svg { width: 34px; height: 34px; margin-left: 3px; fill: currentColor; }
+      .cap { color: var(--secondary-text-color); font-size: 12px; padding: 6px 6px 0; }
+      .cap:empty { display: none; }
+
+      .bar { position: relative; display: flex; align-items: center; gap: 10px; padding: 12px 12px 8px; flex: 0 0 auto; }
+      .sp { flex: 1; }
+      .daybtn { display: inline-flex; align-items: center; gap: 10px; height: 44px; padding: 0 20px 0 16px; border: 0;
+                border-radius: 22px; background: var(--bg); color: var(--primary-text-color); font-size: 16px; cursor: pointer;
+                -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); }
+      .round { width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--bg); color: var(--primary-text-color);
+               display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+               -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); }
+      .round.on { background: var(--primary-text-color); color: var(--card-background-color, #fff); }
+      .round[hidden] { display: none; }
+      .menu { position: absolute; left: 12px; top: 58px; z-index: 5; min-width: 220px; max-height: 50vh; overflow-y: auto;
+              background: var(--bg-sel); border-radius: 18px; padding: 6px; box-shadow: 0 10px 30px rgba(0,0,0,.25);
+              -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4); }
+      .menu[hidden] { display: none; }
+      .mi { display: flex; width: 100%; justify-content: space-between; gap: 16px; border: 0; background: transparent;
+            padding: 11px 14px; border-radius: 12px; font-size: 15px; color: var(--primary-text-color); cursor: pointer; text-align: left; }
+      .mi.on { background: rgba(127,127,127,.16); font-weight: 500; }
+      .mi .n { color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+
+      .filters { padding: 0 12px 6px; flex: 0 0 auto; }
+      .filters[hidden] { display: none; }
+      .chips { display: flex; gap: 6px; overflow-x: auto; padding: 4px 0; scrollbar-width: none; }
+      .chips::-webkit-scrollbar { display: none; }
+      .chips:empty { display: none; }
+      .chip { flex: 0 0 auto; border: 0; background: var(--bg); color: var(--primary-text-color); border-radius: 16px;
+              padding: 7px 14px; font-size: 14px; cursor: pointer; white-space: nowrap;
+              -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); }
+      .chip.on { background: var(--primary-text-color); color: var(--card-background-color, #fff); }
+      .chip .n { opacity: .6; margin-left: 6px; font-variant-numeric: tabular-nums; }
+
+      .list { flex: 1 1 auto; overflow-y: auto; padding: 4px 12px 16px; min-height: 120px; -webkit-overflow-scrolling: touch;
+              overscroll-behavior: contain; display: flex; flex-direction: column; gap: 6px; }
+      :host(:not([fill])) .list { overflow: visible; }
+      .row { display: flex; align-items: center; gap: 16px; padding: 9px; border-radius: 20px; background: var(--bg);
+             cursor: pointer; outline: none; flex: 0 0 auto; -webkit-tap-highlight-color: transparent;
+             -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); transition: background .15s; }
+      .row:focus-visible { box-shadow: inset 0 0 0 2px var(--primary-text-color); }
+      .row.sel { background: var(--bg-sel); }
+      .row.missed:not(.sel) .th, .row.missed:not(.sel) .tx { opacity: .55; }
+      .th { flex: 0 0 80px; width: 80px; height: 80px; border-radius: 16px; overflow: hidden; background: rgba(127,127,127,.18); }
+      .th img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .2s; }
+      .th img.ok { opacity: 1; }
+      .tx { min-width: 0; }
+      .t1 { font-size: 17px; color: var(--primary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .t2 { margin-top: 4px; font-size: 15px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden;
+            text-overflow: ellipsis; }
+      .foot { text-align: center; font-size: 12px; color: var(--secondary-text-color); padding: 10px 0 2px; flex: 0 0 auto; }
+      .empty { padding: 36px 16px; text-align: center; font-size: 15px; color: var(--secondary-text-color); }
+    </style>
+    <div class="wrap">
+      <div class="player" id="player" hidden>
+        <div class="frame" id="frame">
+          <img id="still" alt="">
+          <video id="video" playsinline muted controls preload="auto" hidden></video>
+          <div class="mbox" id="mbox" hidden></div>
+          <button class="play" id="play" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l10.6-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg></button>
+          <div class="pill" id="pill"></div>
+          <button class="livebtn" id="livebtn" aria-label="Back to the live picture" hidden>Back to live</button>
+        </div>
+        <div class="cap" id="cap"></div>
+      </div>
+      <div class="bar">
+        <button class="round" id="back" aria-label="Back" hidden><ha-icon icon="mdi:arrow-left"></ha-icon></button>
+        <button class="daybtn" id="daybtn" aria-haspopup="listbox" aria-expanded="false">
+          <ha-icon icon="mdi:calendar-blank-outline"></ha-icon><span id="daylabel">Today</span></button>
+        <div class="sp"></div>
+        <button class="round" id="filt" aria-label="Filter events" aria-expanded="false"><ha-icon icon="mdi:filter-variant"></ha-icon></button>
+        <div class="menu" id="daymenu" role="listbox" aria-label="Day" hidden></div>
+      </div>
+      <div class="filters" id="filters" hidden>
+        <div class="chips" id="cams" aria-label="Camera"></div>
+        <div class="chips" id="kinds" aria-label="Event type"></div>
+        <div class="chips" id="zones" aria-label="Zone"></div>
+      </div>
+      <div class="list" id="list"></div>
+    </div>`;
+    const $ = (id) => r.getElementById(id);
+    Object.assign(this, { $player: $("player"), $frame: $("frame"), $video: $("video"), $box: $("mbox"), $still: $("still"), $play: $("play"),
+      $pill: $("pill"), $cap: $("cap"), $daybtn: $("daybtn"), $daylabel: $("daylabel"), $menu: $("daymenu"), $filt: $("filt"),
+      $filters: $("filters"), $cams: $("cams"), $kinds: $("kinds"), $zones: $("zones"), $list: $("list"),
+      $back: $("back"), $livebtn: $("livebtn") });
+    this.$back.hidden = !this._fromNav;
+    this.$back.addEventListener("click", () => history.back());
+    this.$livebtn.addEventListener("click", () => { this._picked = false; this._render(); });
+    this.$daybtn.addEventListener("click", (e) => { e.stopPropagation(); this._menu(this.$menu.hidden); });
+    this.$menu.addEventListener("click", (e) => { const b = e.target.closest("[data-day]"); if (!b) return;
+      this._menu(false); this._pickDay(b.dataset.day); });
+    r.addEventListener("click", (e) => { if (!this.$menu.hidden && !e.composedPath().includes(this.$menu)) this._menu(false); });
+    this.$filt.addEventListener("click", () => { this.$filters.hidden = !this.$filters.hidden;
+      this.$filt.setAttribute("aria-expanded", String(!this.$filters.hidden)); });
+    this.$cams.addEventListener("click", (e) => { const b = e.target.closest("[data-cam]"); if (!b) return;
+      this._cam = b.dataset.cam || null; this._picked = false; this._render(); });
+    this.$kinds.addEventListener("click", (e) => { const b = e.target.closest("[data-kind]"); if (!b) return;
+      this._kind = b.dataset.kind || null; this._render(); });
+    this.$zones.addEventListener("click", (e) => { const b = e.target.closest("[data-zone]"); if (!b) return;
+      this._zone = b.dataset.zone || null; this._render(); });
+    this.$list.addEventListener("click", (e) => { const row = e.target.closest(".row"); if (row) this._open(row.dataset.b); });
+    this.$list.addEventListener("keydown", (e) => { if (e.key !== "Enter" && e.key !== " ") return;
+      const row = e.target.closest(".row"); if (row) { e.preventDefault(); this._open(row.dataset.b); } });
+    this.$play.addEventListener("click", () => this._play());
+    this.$still.addEventListener("load", () => this.$still.classList.add("ok"));
+    this.$video.addEventListener("ended", () => { this.$box.hidden = true; this._nextPart(); });
+    this.$video.addEventListener("play", () => this._boxLoop());
+    this._ctlInit();
+    for (const ev of ["seeked", "timeupdate", "pause", "loadedmetadata"]) this.$video.addEventListener(ev, () => this._drawBox());
+    window.addEventListener("resize", () => this._drawBox());
+    this.$video.addEventListener("loadedmetadata", () =>
+      this.$frame.classList.toggle("portrait", this.$video.videoHeight > this.$video.videoWidth));
+  }
+
+  // ---------- our labels in step with the native video controls ----------
+  // A copy of WebKit's rules (Source/WebCore/Modules/modern-media-controls: auto-hide-controller.js, media-controls.js,
+  // controls-visibility-support.js): controls may fade only while the video plays; they fade 4 s after the last
+  // pointer-up (a held finger or a mouse over the controls keeps them); a tap fades them if they were showing and it
+  // wasn't on a control, else shows them; a mouse move shows them, the mouse leaving fades them; pausing shows them.
+  // Where the controls are (iOS inline layout: top-left and top-right button bars, the centre play/skip row, the
+  // bottom scrubber bar) is approximated by rectangles. Chrome's own controls work alike (mouse: 2.5 s).
+  _ctlInit() {
+    const v = this.$video, f = this.$frame;
+    this._ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    f.classList.toggle("ios", this._ios);
+    this._faded = false; this._down = new Set(); this._hover = new Set();
+    const ours = (e) => e.composedPath().includes(this.$livebtn);
+    for (const ev of ["play", "pause", "ended", "emptied"]) v.addEventListener(ev, () => this._ctlIdle());
+    f.addEventListener("pointerdown", (e) => {
+      if (v.hidden || ours(e)) return;
+      this._tapCanFade = !this._faded;
+      this._tap = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now() };
+      this._down.add(e.pointerId);
+      if (e.pointerType === "mouse") this._ctlFaded(false);
+      clearTimeout(this._ctlT);
+    });
+    f.addEventListener("pointerup", (e) => {
+      if (v.hidden || ours(e)) return;
+      this._down.delete(e.pointerId); this._hover.delete(e.pointerId);
+      const t = this._tap;
+      this._tap = null;
+      // WebKit's TapGestureRecognizer: one finger, lifted soon, hardly moved.
+      if (t && t.id === e.pointerId && e.pointerType !== "mouse" && performance.now() - t.t < 750 &&
+          Math.hypot(e.clientX - t.x, e.clientY - t.y) < 12) {
+        this._ctlFaded(this._tapCanFade && !this._inControls(e.clientX, e.clientY));
+      }
+      this._ctlTimer();
+    });
+    f.addEventListener("pointercancel", (e) => { this._down.delete(e.pointerId); this._tap = null; this._ctlTimer(); });
+    f.addEventListener("pointermove", (e) => {
+      if (v.hidden || e.pointerType !== "mouse") return;
+      this._ctlFaded(false);
+      if (this._inControls(e.clientX, e.clientY)) { this._hover.add(e.pointerId); clearTimeout(this._ctlT); }
+      else { this._hover.delete(e.pointerId); this._ctlTimer(); }
+    });
+    f.addEventListener("pointerleave", (e) => {
+      this._down.delete(e.pointerId); this._hover.delete(e.pointerId);
+      if (e.pointerType === "mouse") this._ctlFire();
+      this._ctlTimer();
+    });
+  }
+
+  _ctlCanFade() { const v = this.$video; return !v.hidden && !v.paused && !v.ended; }
+
+  // fadesWhileIdle changed (play / pause / end): not playing = shown.
+  _ctlIdle() { if (!this._ctlCanFade()) this._ctlFaded(false); this._ctlTimer(); }
+
+  _ctlFaded(flag) {
+    if (this._faded === flag) return;
+    this._faded = flag;
+    this.$frame.classList.toggle("faded", flag);
+    this._ctlTimer();
+  }
+
+  _ctlTimer() {
+    clearTimeout(this._ctlT);
+    if (this._faded || !this._ctlCanFade()) return;
+    this._ctlT = setTimeout(() => this._ctlFire(), this._ios ? 4000 : 2500);
+  }
+
+  _ctlFire() { this._ctlFaded(this._ctlCanFade() && !this._down.size && !this._hover.size); }
+
+  // Is this point on one of the native controls (iOS inline layout, measured on an iPhone 12-01)?
+  _inControls(cx, cy) {
+    const r = this.$frame.getBoundingClientRect(), x = cx - r.left, y = cy - r.top, w = r.width, h = r.height;
+    if (y > h - 44) return true;                                         // scrubber bar
+    if (Math.abs(x - w / 2) < 120 && Math.abs(y - h / 2) < 36) return true;  // -10 / play-pause / +10
+    if (this._ios && y < 34 && (x < 88 || x > w - 56)) return true;         // full screen + PiP / volume
+    return false;
+  }
+
+  _menu(open) {
+    if (open) this._renderMenu();
+    this.$menu.hidden = !open;
+    this.$daybtn.setAttribute("aria-expanded", String(open));
+  }
+
+  // ---------- data ----------
+  _ws(msg) { return this._hass.callWS(msg); }
+
+  // Signed paths stay relative: they load from wherever this page came from (home address or the outside one).
+  async _sign(day, file, fresh) {
+    const path = `/media/local/${this.c.root}/${day}/${file}`;
+    const now = Date.now();
+    const c = signed.get(path);
+    if (!fresh && c && c.exp > now + 120000) return c.path;
+    const r = await this._ws({ type: "auth/sign_path", path, expires: 3600 });
+    signed.set(path, { path: r.path, exp: now + 3600000 });
+    return r.path;
+  }
+
+  async _loadDays() {
+    try {
+      const r = await this._ws({ type: "media_source/browse_media", media_content_id: `media-source://media_source/local/${this.c.root}` });
+      this._days = (r.children || []).filter((c) => c.can_expand && DAY_RE.test(c.title)).map((c) => c.title).sort().reverse();
+    } catch (e) {
+      this._days = [];
+    }
+    if (!this._day || !this._days.includes(this._day)) this._day = this._days[0] || null;   // (a ?day= that has no folder: the newest)
+    const cached = this._day && dayCache.get(`${this.c.root}/${this._day}`);
+    this._items = cached || [];
+    this._render();
+    if (this._day) await this._loadDay(this._day, true);
+    // The other days in the background: their counts in the day menu, and switching is instant.
+    for (const d of this._days) if (!dayCache.has(`${this.c.root}/${d}`)) { await this._loadDay(d).catch(() => {}); }
+  }
+
+  async _loadDay(day, force) {
+    const key = `${this.c.root}/${day}`;
+    if (!force && dayCache.has(key)) return dayCache.get(key);
+    const old = dayCache.get(key) || [];
+    let items = [];
+    try {
+      const r = await this._ws({ type: "media_source/browse_media", media_content_id: `media-source://media_source/local/${key}` });
+      items = parse(day, (r.children || []).map((c) => c.title));
+    } catch (e) { items = []; }
+    // Nest's clip arriving later replaces the pictures under the same names: forget their signed URLs so they reload.
+    const had = new Map(old.map((i) => [i.base, i]));
+    for (const i of items) {
+      const o = had.get(i.base);
+      if (o && !o.nest && i.nest) for (const f of [i.jpg, i.webp]) if (f) signed.delete(`/media/local/${key}/${f}`);
+    }
+    dayCache.set(key, items);
+    if (day === this._day) { this._items = items; this._render(); this._openPending(); }
+    return items;
+  }
+
+  _changed(st) {
+    clearTimeout(this._upd);
+    this._upd = setTimeout(async () => {
+      const day = (st && st.attributes.day) || ymd(new Date());
+      if (!this._days || !this._days.includes(day)) { await this._loadDays(); return; }
+      await this._loadDay(day, true);
+    }, 800);
+  }
+
+  _pickDay(day) {
+    if (day === this._day) return;
+    this._day = day;
+    this._picked = false;
+    this._items = dayCache.get(`${this.c.root}/${day}`) || [];
+    this._render();
+    this.$list.scrollTop = 0;
+    this._loadDay(day, true);
+  }
+
+  _visible() {
+    return (this._items || []).filter((i) => (!this._cam || i.s === this._cam) && (!this._kind || i.group === this._kind)
+      && (!this._zone || (this._zone === NOZONE ? !i.zones.length : i.zones.includes(this._zone))));
+  }
+
+  _zoneName(z) { return z === NOZONE ? "No zone" : (this.c.zones || {})[z] || words(z); }
+
+  // The event's zones for its row: ours before the street, at most two.
+  _zoneLabel(i) {
+    const order = Object.keys(this.c.zones || {});
+    return [...i.zones].sort((a, b) => (order.indexOf(a) + 1 || 50) - (order.indexOf(b) + 1 || 50)).slice(0, 2)
+      .map((z) => this._zoneName(z)).join(", ");
+  }
+
+  _camName(s) { return this.c.cameras[s] || words(s.replace(/_/g, "-")).replace(/^./, (c) => c.toUpperCase()); }
+
+  _dayLabel(d) {
+    const y = new Date(); y.setDate(y.getDate() - 1);
+    return d === ymd(new Date()) ? "Today" : d === ymd(y) ? "Yesterday"
+      : new Date(`${d}T12:00:00`).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+  }
+
+  // ---------- drawing ----------
+  _render() {
+    if (!this._root || !this._days) return;
+    const items = this._items || [];
+    this.$daylabel.textContent = this._day ? this._dayLabel(this._day) : "Today";
+    if (!this.$menu.hidden) this._renderMenu();
+    // Filters: only what this day has.
+    const order = Object.keys(this.c.cameras);
+    // The picked camera stays (a camera opened from its card may have no events this day).
+    const cams = [...new Set(items.map((i) => i.s).concat(this._cam ? [this._cam] : []))]
+      .sort((a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99));
+    const groups = GROUP_ORDER.filter((g) => items.some((i) => i.group === g));
+    if (this._kind && !groups.includes(this._kind)) this._kind = null;
+    const zorder = Object.keys(this.c.zones || {});
+    const zones = [...new Set(items.flatMap((i) => (i.zones.length ? i.zones : [NOZONE])))]
+      .sort((a, b) => (a === NOZONE) - (b === NOZONE) || (zorder.indexOf(a) + 1 || 50) - (zorder.indexOf(b) + 1 || 50) || a.localeCompare(b));
+    if (this._zone && !zones.includes(this._zone)) this._zone = null;
+    const chip = (attr, val, label, on, n) => `<button class="chip${on ? " on" : ""}" data-${attr}="${esc(val)}" aria-pressed="${on}">` +
+      `${esc(label)}${n === undefined ? "" : `<span class="n">${n}</span>`}</button>`;
+    this.$cams.innerHTML = cams.length > 1 ? [chip("cam", "", "All cameras", !this._cam)]
+      .concat(cams.map((s) => chip("cam", s, this._camName(s), this._cam === s, items.filter((i) => i.s === s).length))).join("") : "";
+    this.$kinds.innerHTML = groups.length > 1 ? [chip("kind", "", "All events", !this._kind)]
+      .concat(groups.map((g) => chip("kind", g, GROUP_LABEL[g], this._kind === g, items.filter((i) => i.group === g).length))).join("") : "";
+    const inZone = (z) => items.filter((i) => (z === NOZONE ? !i.zones.length : i.zones.includes(z))).length;
+    this.$zones.innerHTML = zones.length > 1 ? [chip("zone", "", "All zones", !this._zone)]
+      .concat(zones.map((z) => chip("zone", z, this._zoneName(z), this._zone === z, inZone(z)))).join("") : "";
+    this.$filt.classList.toggle("on", !!(this._cam || this._kind || this._zone));
+    this.$filt.hidden = cams.length < 2 && groups.length < 2 && zones.length < 2;
+    if (this.$filt.hidden) this.$filters.hidden = true;
+    const vis = this._visible();
+    // On top: an event that was picked; else with one camera picked, that camera live; else the newest event (shown
+    // as a picture until Play).
+    if (this._picked && !vis.some((i) => i.base === this._sel)) this._picked = false;
+    if (!this._picked && this._cam && this._showLive(this._cam)) { /* live */ }
+    else if (!this._picked) {
+      this._hideLive();
+      if (vis[0]) { if (vis[0].base !== this._sel) this._cue(vis[0]); } else this._stop();
+    }
+    this.$livebtn.hidden = !(this._cam && !this._liveEl && this._canLive(this._cam));
+    this._renderList(vis);
+  }
+
+  _renderMenu() {
+    this.$menu.innerHTML = (this._days || []).map((d) => {
+      const c = dayCache.get(`${this.c.root}/${d}`);
+      return `<button class="mi${d === this._day ? " on" : ""}" role="option" aria-selected="${d === this._day}" data-day="${d}">` +
+        `<span>${esc(this._dayLabel(d))}</span><span class="n">${c ? c.length : ""}</span></button>`;
+    }).join("") || `<div class="mi">Nothing recorded yet</div>`;
+  }
+
+  _renderList(vis) {
+    const keep = this.$list.scrollTop;
+    const scope = this.c.scope ? ` (${this.c.scope})` : "";
+    if (!this._day) { this.$list.innerHTML = `<div class="empty">Nothing recorded yet. Camera events show up here as they happen${esc(scope)}.</div>`; return; }
+    if (!vis.length) {
+      this.$list.innerHTML = `<div class="empty">${this._cam && !this._kind && !this._zone
+        ? `Nothing from the ${esc(this._camName(this._cam).toLowerCase())} camera this day${esc(scope)}.`
+        : (this._items || []).length ? "Nothing matches this filter." : `Nothing recorded this day${esc(scope)}.`}</div>`;
+      return;
+    }
+    const multi = new Set((this._items || []).map((i) => i.s)).size > 1 && !this._cam;
+    let h = "";
+    for (const i of vis) {
+      const l2 = [timeOf(i.t), i.missed ? missedText(i) : i.mp4 || i.nest ? dur(i.len) : "no video"];
+      if (multi) l2.unshift(this._camName(i.s));
+      h += `<div class="row${i.base === this._sel ? " sel" : ""}${i.missed ? " missed" : ""}" data-b="${esc(i.base)}" role="button" tabindex="0">` +
+        `<div class="th"><img alt="" decoding="async" data-day="${i.day}" data-f="${esc(i.webp || i.jpg || "")}"></div>` +
+        `<div class="tx"><div class="t1">${esc([title(i), this._zoneLabel(i)].filter(Boolean).join(" · "))}</div>` +
+        `<div class="t2">${esc(l2.join(" · "))}</div></div></div>`;
+    }
+    const n = (this._items || []).length;
+    h += `<div class="foot">${esc([`${n} event${n === 1 ? "" : "s"}`, this.c.scope, `kept ${this.c.keep_days} days`].filter(Boolean).join(" · "))}</div>`;
+    this.$list.innerHTML = h;
+    this.$list.scrollTop = keep;
+    // Pictures: ~15 KB stills / ~30-80 KB moving ones, signed together; the browser loads the ones near the screen first.
+    const imgs = [...this.$list.querySelectorAll("img[data-f]")].filter((img) => img.dataset.f);
+    imgs.forEach((img, k) => { if (k > 8) img.loading = "lazy"; this._thumb(img); });
+  }
+
+  async _thumb(img, retry) {
+    try {
+      const url = await this._sign(img.dataset.day, img.dataset.f, retry);
+      img.onload = () => img.classList.add("ok");
+      img.onerror = () => { if (!retry) this._thumb(img, true); else img.dataset.err = "1"; };
+      img.src = url;
+    } catch (e) { img.dataset.err = "1"; /* the file went (pruned) */ }
+  }
+
+  // ---------- the player ----------
+  // Shows an event's picture with a Play button (the newest event when the page opens).
+  async _cue(i) {
+    this._hideLive();
+    this._sel = i.base;
+    this._cur = i;
+    this._parts = null;
+    this.$player.hidden = false;
+    for (const r of this.$list.querySelectorAll(".row")) r.classList.toggle("sel", r.dataset.b === i.base);
+    this.$video.pause(); this.$video.removeAttribute("src"); this.$video.load(); this.$video.hidden = true;
+    this._track = null; this.$box.hidden = true;
+    this.$frame.classList.toggle("portrait", /doorbell/.test(i.s));   // doorbells are tall (3:4)
+    this.$pill.textContent = `${timeOf(i.t)} · ${this._camName(i.s)}`;
+    this.$play.hidden = !(i.mp4 || i.nest);
+    if (this.$livebtn) this.$livebtn.hidden = !(this._cam && this._canLive(this._cam));
+    const notes = [];
+    if (i.zones.length) notes.push(i.zones.map((z) => this._zoneName(z)).join(", "));
+    if (i.nest && i.mp4) notes.push(`Nest's clip of the moment, then the recording (began ${i.late} s after it)`);
+    else if (i.mp4 && i.late >= 2) notes.push(`Recording began ${i.late} s after the event`);
+    if (!i.mp4 && !i.nest) notes.push("No video: the camera didn't stream");
+    else if (i.missed) notes.push(i.kinds.includes("person") || i.kinds.includes("ring")
+      ? "Gone before the recording began; the Nest app has the moment" : "Nothing was moving by then");
+    this.$cap.textContent = notes.join(" · ");
+    this.$still.classList.remove("ok");
+    this.$still.removeAttribute("src");
+    this.$still.hidden = false;
+    if (i.jpg) {
+      const url = await this._sign(i.day, i.jpg).catch(() => "");
+      if (url && this._cur === i) this.$still.src = url;
+    }
+  }
+
+  async _open(base) {
+    const i = this._visible().find((x) => x.base === base) || (this._items || []).find((x) => x.base === base);
+    if (!i) return;
+    this._picked = true;
+    await this._cue(i);
+    this._play();
+    this.$player.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+
+  _play() {
+    const i = this._cur;
+    if (!i) return;
+    this._parts = [];
+    if (i.nest) this._parts.push({ f: i.nest, label: "Nest's clip", bx: i.nestboxes });
+    if (i.mp4) this._parts.push({ f: i.mp4, label: "", bx: i.boxes });
+    if (!this._parts.length) return;
+    this._picked = true;
+    this.$play.hidden = true;
+    this.$still.hidden = true;
+    this.$video.hidden = false;
+    this._part = -1;
+    this._nextPart();
+  }
+
+  async _nextPart() {
+    const i = this._cur;
+    if (!i || !this._parts) return;
+    if (this._part + 1 >= this._parts.length) { this.$play.hidden = false; return; } // played through: Play replays it
+    this._part += 1;
+    const p = this._parts[this._part];
+    this.$pill.textContent = [timeOf(i.t), this._camName(i.s), p.label].filter(Boolean).join(" · ");
+    this._loadTrack(i, p);
+    try {
+      const url = await this._sign(i.day, p.f);
+      if (this._cur !== i) return;
+      this.$video.src = url;
+      const pr = this.$video.play();
+      if (pr && pr.catch) pr.catch(() => {});
+    } catch (e) { this.$pill.textContent = "This clip is gone"; }
+  }
+
+  // ---------- the yellow box over the playing clip ----------
+  async _loadTrack(i, p) {
+    this._track = null;
+    this.$box.hidden = true;
+    if (!p.bx) return;
+    try {
+      const url = await this._sign(i.day, p.bx);
+      const txt = await (await fetch(url)).text();
+      const m = /<desc>([\s\S]*?)<\/desc>/.exec(txt);
+      const d = m ? JSON.parse(m[1]) : null;
+      if (this._cur === i && this._parts && this._parts[this._part] === p && d && Array.isArray(d.b)) { this._track = d.b; this._drawBox(); }
+    } catch (e) { /* no box for this clip */ }
+  }
+
+  _drawBox() {
+    const v = this.$video, b = this.$box;
+    if (!b) return;
+    const r = this._track && !v.hidden && v.videoWidth ? boxSpan(this._track, v.currentTime) : null;
+    if (!r) { b.hidden = true; return; }
+    // The picture inside the frame (object-fit: contain), then the box a little padded (8% of its size + 4 px).
+    const fw = this.$frame.clientWidth, fh = this.$frame.clientHeight;
+    const sc = Math.min(fw / v.videoWidth, fh / v.videoHeight), cw = v.videoWidth * sc, ch = v.videoHeight * sc;
+    let x1 = r[1] * cw, y1 = r[2] * ch, x2 = r[3] * cw, y2 = r[4] * ch;
+    const px = 0.08 * (x2 - x1) + 4, py = 0.08 * (y2 - y1) + 4;
+    x1 = Math.max(0, x1 - px); y1 = Math.max(0, y1 - py); x2 = Math.min(cw, x2 + px); y2 = Math.min(ch, y2 + py);
+    b.style.transform = `translate(${((fw - cw) / 2 + x1).toFixed(1)}px, ${((fh - ch) / 2 + y1).toFixed(1)}px)`;
+    b.style.width = `${(x2 - x1).toFixed(1)}px`;
+    b.style.height = `${(y2 - y1).toFixed(1)}px`;
+    b.hidden = false;
+  }
+
+  _boxLoop() {
+    cancelAnimationFrame(this._raf);
+    const step = () => { this._drawBox(); if (!this.$video.paused && !this.$video.ended) this._raf = requestAnimationFrame(step); };
+    step();
+  }
+
+  // ---------- live ----------
+  // The picked camera live on top (its Cameras dashboard card: same look, "● LIVE" label, controls), until an event is
+  // tapped. False if the WebRTC Camera card isn't loaded (then the newest event shows as before).
+  // Live: the WebRTC Camera card when it's installed (go2rtc's stream, shared with the recordings); otherwise Home
+  // Assistant's own camera player on the Nest camera (a picture-entity card in live view; config `entities`).
+  _canLive(s) {
+    const e = (this.c.entities || {})[s];
+    return !!s && (!!customElements.get("webrtc-camera") || !!(e && this._hass && this._hass.states[e]));
+  }
+
+  _showLive(s) {
+    if (!this._canLive(s)) return false;
+    const rtc = !!customElements.get("webrtc-camera");
+    if (!rtc && !this._helpers) {
+      window.loadCardHelpers().then((h) => { this._helpers = h; if (this._cam === s) this._showLive(s); });
+      return true;
+    }
+    if (this._liveEl && this._liveS === s) return true;
+    this._hideLive();
+    // The card that was already playing this camera (a camera card elsewhere on the page can hand itself over:
+    // window.__camHandoff; or the same one again after "Back to live"): moved here as it is, so the picture carries on
+    // without a new stream or buffering.
+    const ho = this._src && this._src.stream === s ? this._src
+      : window.__camHandoff && window.__camHandoff.stream === s && Date.now() - window.__camHandoff.t < 20000 ? window.__camHandoff : null;
+    this._sel = null; this._cur = null; this._parts = null; this._track = null;
+    this.$video.pause(); this.$video.removeAttribute("src"); this.$video.load(); this.$video.hidden = true;
+    this.$still.hidden = true; this.$play.hidden = true; this.$box.hidden = true;
+    this.$player.hidden = false;
+    this.$frame.classList.toggle("portrait", /doorbell/.test(s));
+    this.$pill.textContent = "";
+    this.$cap.textContent = `${this._camName(s)} live · tap an event below to watch it`;
+    let el;
+    if (ho && ho.card) {
+      window.__camHandoff = null;
+      this._src = ho;
+      el = ho.card;
+      el.__adopted = true;   // its tap no longer opens history; its history icon hidden while here
+      const ic = el.querySelector && el.querySelector(".controls .history");
+      if (ic) ic.style.display = "none";
+    } else if (!rtc) {
+      el = this._helpers.createCardElement({ type: "picture-entity", entity: this.c.entities[s], camera_view: "live",
+                                             show_name: false, show_state: false, tap_action: { action: "none" } });
+      el.classList.add("bnlive");
+    } else {
+      el = document.createElement("webrtc-camera");
+      el.__noHistory = true;   // no history icon on the live picture of the history page itself
+      el.__bestnest = true;    // BestNest's camera behaviour (best-nest-camera-card.js: WebRTC first, ...)
+      const base = window.bestNestCameraConfig ? window.bestNestCameraConfig(s, "") : { url: s, muted: true, ui: true, intersection: 0 };
+      el.setConfig(Object.assign(base, (this.c.live || {})[s] || {}));
+    }
+    el.hass = this._hass;
+    this.$frame.insertBefore(el, this.$pill);
+    this._liveEl = el; this._liveS = s;
+    for (const r of this.$list.querySelectorAll(".row.sel")) r.classList.remove("sel");
+    return true;
+  }
+
+  _hideLive() {
+    if (!this._liveEl) return;
+    const el = this._liveEl;
+    if (this._src && el === this._src.card) {
+      // A handed-over card goes back to its place on the page it came from. Off screen it stops 5 s later; back on
+      // that page within the 5 s, it never stopped.
+      el.__adopted = false;
+      const ic = el.querySelector && el.querySelector(".controls .history");
+      if (ic) ic.style.display = "";
+      const { parent, next } = this._src;
+      if (parent) parent.insertBefore(el, next && next.parentNode === parent ? next : null); else el.remove();
+    } else el.remove();   // removing our own card closes its stream
+    this._liveEl = null; this._liveS = null;
+  }
+
+  _stop() {
+    this._hideLive();
+    this._sel = null; this._cur = null; this._parts = null; this._track = null;
+    if (this.$box) this.$box.hidden = true;
+    if (!this.$player) return;
+    this.$player.hidden = true;
+    this.$video.pause(); this.$video.removeAttribute("src"); this.$video.load();
+  }
+}
+
+if (!customElements.get("best-nest-history-card")) customElements.define("best-nest-history-card", BestNestHistoryCard);
+window.customCards = window.customCards || [];
+window.customCards.push({ type: "best-nest-history-card", name: "BestNest history",
+  description: "Your Nest cameras' recorded events, Nest-app style, with moving thumbnails and a box that follows motion." });
+
+// The sidebar page (the integration registers it): the card filling the page.
+class BestNestPanel extends HTMLElement {
+  set hass(h) {
+    if (!this._card) {
+      this.style.cssText = "display: block; height: 100%; background: var(--primary-background-color);";
+      this._card = document.createElement("best-nest-history-card");
+      this._card.setConfig({ fill: true });
+      this.appendChild(this._card);
+    }
+    this._card.hass = h;
+  }
+  set narrow(n) { this._narrow = n; }
+  set panel(p) { this._panel = p; }
+}
+if (!customElements.get("best-nest-panel")) customElements.define("best-nest-panel", BestNestPanel);
+
+// ---------- the timeline card ----------
+// BestNest timeline: the latest events across all cameras (sensor.bestnest_timeline's entries, newest first): a moving
+// thumbnail, "Front Yard · Person", the AI caption when there is one, the time. New since "Mark as seen" get a dot.
+// A tap opens that event on the BestNest page. Config: entity, max (rows, default 6), title.
+const TL_KIND = { ring: "Doorbell", person: "Person", motion: "Motion", sound: "Sound", test: "Test", open: "Door opened", unlock: "Door unlocked" };
+const tlSigned = new Map();
+class BestNestTimelineCard extends HTMLElement {
+  setConfig(c) { this.c = { entity: "sensor.bestnest_timeline", max: 6, title: "Camera timeline", ...c }; }
+  getCardSize() { return 2 + Math.min(this.c.max, 6); }
+  set hass(h) {
+    this._hass = h;
+    if (!this.shadowRoot) this._build();
+    if (!this._zones) {
+      this._zones = {};
+      h.connection.sendMessagePromise({ type: "best_nest/config" }).then((r) => { this._zones = r.zones || {}; this._sig = null; this._render(); }).catch(() => {});
+    }
+    this._render();
+  }
+  _build() {
+    const r = this.attachShadow({ mode: "open" });
+    r.innerHTML = `<style>
+      ha-card { padding: 12px 14px 8px; }
+      .hd { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+      .hd b { font-size: 16px; flex: 1; }
+      .hd .n { font-size: 12px; font-weight: 700; color: var(--text-primary-color, #fff); background: var(--primary-color); border-radius: 999px; padding: 1px 8px; }
+      .hd button { all: unset; cursor: pointer; font-size: 13px; color: var(--primary-color); font-weight: 600; }
+      .row { display: flex; gap: 12px; align-items: center; padding: 7px 0; cursor: pointer; border-top: 1px solid var(--divider-color, rgba(0,0,0,.08)); }
+      .row:first-of-type { border-top: 0; }
+      .pic { width: 56px; height: 56px; border-radius: 12px; object-fit: cover; flex: none; background: rgba(127,127,127,.15); }
+      .tx { flex: 1; min-width: 0; }
+      .t1 { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .t2 { font-size: 13px; color: var(--secondary-text-color); margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+      .new { width: 8px; height: 8px; border-radius: 50%; background: var(--primary-color); flex: none; }
+      .empty { color: var(--secondary-text-color); font-size: 14px; padding: 8px 0; }
+    </style><ha-card><div class="hd"><b></b><span class="n" hidden></span><button hidden>Mark as seen</button></div><div class="list"></div></ha-card>`;
+    r.querySelector(".hd button").addEventListener("click", (e) => {
+      e.stopPropagation();
+      this._hass.connection.sendMessagePromise({ type: "best_nest/timeline_seen" }).catch(() => {});
+    });
+    r.querySelector(".list").addEventListener("click", (e) => {
+      const row = e.target.closest(".row");
+      if (!row) return;
+      // A recording: that event in the history; a quick look or a door without one: the camera's history (live on top).
+      const url = row.dataset.b ? `/best-nest?camera=${row.dataset.s}&day=${row.dataset.d}&event=${encodeURIComponent(row.dataset.b)}`
+        : row.dataset.s ? `/best-nest?camera=${row.dataset.s}` : "/best-nest";
+      history.pushState(null, "", url);
+      window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+    });
+  }
+  async _pic(img, d, b, moved, look) {
+    const get = async (path) => {
+      const hit = tlSigned.get(path);
+      if (hit && hit.exp > Date.now()) return hit.url;
+      const r = await this._hass.connection.sendMessagePromise({ type: "auth/sign_path", path, expires: 3600 });
+      const url = this._hass.hassUrl ? this._hass.hassUrl(r.path) : r.path;
+      tlSigned.set(path, { url, exp: Date.now() + 3000 * 1000 });
+      return url;
+    };
+    const base = `/media/local/bestnest/${d}/${b}`;
+    try {
+      if (look) { img.src = await get(`/media/local/bestnest/.looks/${look}.webp`); return; }   // the quick look (moving)
+      if (!b) return;
+      if (moved) { img.onerror = async () => { img.onerror = null; img.src = await get(`${base}.jpg`); }; img.src = await get(`${base}.webp`); }
+      else img.src = await get(`${base}.jpg`);
+    } catch (e) { /* no picture */ }
+  }
+  _render() {
+    const st = this._hass && this._hass.states[this.c.entity];
+    if (!st || !this.shadowRoot) return;
+    const sig = `${st.state}|${st.last_updated}|${Object.keys(this._zones || {}).length}`;
+    if (sig === this._sig) return;
+    this._sig = sig;
+    const R = this.shadowRoot, seen = (st.attributes.seen_at || 0);
+    const items = (st.attributes.entries || []).slice(0, this.c.max);
+    R.querySelector(".hd b").textContent = this.c.title;
+    const n = +st.state || 0, badge = R.querySelector(".hd .n");
+    badge.hidden = !n; badge.textContent = n;
+    R.querySelector(".hd button").hidden = !n;
+    const list = R.querySelector(".list");
+    if (!items.length) { list.innerHTML = `<div class="empty">No camera events yet.</div>`; return; }
+    list.innerHTML = items.map((e) => {
+      const kind = TL_KIND[["ring", "person", "open", "unlock", "motion", "sound", "test"].find((k) => e.k.includes(k)) || "motion"];
+      const zone = e.z && e.z !== "-" ? (this._zones[e.z] || e.z.replace(/-/g, " ")) : "";
+      const when = new Date(e.t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      const day = new Date(e.t * 1000).toDateString() === new Date().toDateString() ? "" : new Date(e.t * 1000).toLocaleDateString([], { weekday: "short" }) + " ";
+      const title = e.text && (e.k.includes("open") || e.k.includes("unlock") || e.k.includes("close") || e.k.includes("lock"))
+        ? esc(e.text) : `${esc(e.n || e.s)} · ${esc(kind)}${zone ? ` · ${esc(zone)}` : ""}`;
+      return `<div class="row" data-s="${esc(e.s || "")}" data-d="${esc(e.d || "")}" data-b="${esc(e.b || "")}">
+        <img class="pic" alt="" data-d="${esc(e.d || "")}" data-b="${esc(e.b || "")}" data-m="${e.m ? 1 : 0}" data-l="${esc(e.look || "")}">
+        <div class="tx"><div class="t1">${title}</div>
+        <div class="t2">${e.c ? esc(e.c) + " · " : ""}${esc(day + when)}</div></div>
+        ${e.t > seen ? '<span class="new"></span>' : ""}</div>`;
+    }).join("");
+    for (const img of list.querySelectorAll("img.pic")) this._pic(img, img.dataset.d, img.dataset.b, img.dataset.m === "1", img.dataset.l);
+  }
+}
+if (!customElements.get("best-nest-timeline-card")) customElements.define("best-nest-timeline-card", BestNestTimelineCard);
+window.customCards.push({ type: "best-nest-timeline-card", name: "BestNest timeline",
+  description: "The latest camera events across all your Nest cameras, with optional AI captions." });

@@ -1,0 +1,137 @@
+From b84d9801787edc30bbd5c81a76e349d9578acfb7 Mon Sep 17 00:00:00 2001
+From: EP <papptronix@gmail.com>
+Date: Tue, 20 Oct 2026 19:10:06 -0700
+Subject: [PATCH 3/6] h264: drop a truncated first access unit; keyframe
+ consumers wait for SPS/PPS
+
+A consumer that joins a running stream can get the middle of a keyframe first:
+pion's depacketizer doesn't check the FU-A start bit, so a truncated frame is
+handed on and decodes grey or streaky (frame.jpeg snapshots, first MSE/MP4
+frame). RTPDepayClean drops the first access unit when the first RTP packet
+isn't a NAL start, and the JPEG/MP4 consumers only start on a keyframe that
+carries its own SPS/PPS when the SDP has none (Nest).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ pkg/h264/rtp.go       | 50 +++++++++++++++++++++++++++++++++++++++++++
+ pkg/magic/keyframe.go |  7 +++++-
+ pkg/mp4/consumer.go   |  6 ++++--
+ 3 files changed, 60 insertions(+), 3 deletions(-)
+
+diff --git a/pkg/h264/rtp.go b/pkg/h264/rtp.go
+index bb5fe47..411456e 100644
+--- a/pkg/h264/rtp.go
++++ b/pkg/h264/rtp.go
+@@ -135,3 +135,53 @@ func RTPPay(mtu uint16, handler core.HandlerFunc) core.HandlerFunc {
+ 		}
+ 	}
+ }
++
++// RTPDepayClean is RTPDepay for consumers that join a running stream: if the first RTP packet they get is in the
++// middle of an access unit (an FU-A fragment without the start bit), the first access unit is dropped instead of being
++// handed on truncated (pion's depacketizer doesn't check the start bit). A truncated keyframe decodes as a grey or
++// streaky picture.
++func RTPDepayClean(codec *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
++	var started, dropFirst bool
++	depay := RTPDepay(codec, func(packet *rtp.Packet) {
++		if dropFirst {
++			dropFirst = false
++			return
++		}
++		handler(packet)
++	})
++	return func(packet *rtp.Packet) {
++		if !started {
++			started = true
++			dropFirst = !isNALUStart(packet.Payload)
++		}
++		depay(packet)
++	}
++}
++
++// isNALUStart: the RTP payload starts a NAL unit (single NAL, STAP-A, or the first FU-A/FU-B fragment).
++func isNALUStart(payload []byte) bool {
++	if len(payload) < 2 {
++		return false
++	}
++	switch payload[0] & 0x1F {
++	case 28, 29: // FU-A, FU-B
++		return payload[1]&0x80 != 0
++	}
++	return true
++}
++
++// HasParameterSets: the AVCC access unit carries an SPS (decodable on its own).
++func HasParameterSets(avcc []byte) bool {
++	for _, t := range NALUTypes(avcc) {
++		if t == NALUTypeSPS {
++			return true
++		}
++	}
++	return false
++}
++
++// NeedsInBandSPS: the codec description has no SPS, so a keyframe is only decodable if it carries one.
++func NeedsInBandSPS(codec *core.Codec) bool {
++	sps, _ := GetParameterSet(codec.FmtpLine)
++	return len(sps) == 0
++}
+diff --git a/pkg/magic/keyframe.go b/pkg/magic/keyframe.go
+index 9b6ef56..314a7d9 100644
+--- a/pkg/magic/keyframe.go
++++ b/pkg/magic/keyframe.go
+@@ -47,10 +47,15 @@ func (k *Keyframe) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
+ 
+ 	switch track.Codec.Name {
+ 	case core.CodecH264:
++		needSPS := h264.NeedsInBandSPS(track.Codec)
+ 		sender.Handler = func(packet *rtp.Packet) {
+ 			if !h264.IsKeyframe(packet.Payload) {
+ 				return
+ 			}
++			// Without SPS/PPS in the SDP (Nest), only a keyframe carrying its own can be decoded.
++			if needSPS && !h264.HasParameterSets(packet.Payload) {
++				return
++			}
+ 			b := annexb.DecodeAVCC(packet.Payload, true)
+ 			if n, err := k.wr.Write(b); err == nil {
+ 				k.Send += n
+@@ -58,7 +63,7 @@ func (k *Keyframe) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
+ 		}
+ 
+ 		if track.Codec.IsRTP() {
+-			sender.Handler = h264.RTPDepay(track.Codec, sender.Handler)
++			sender.Handler = h264.RTPDepayClean(track.Codec, sender.Handler)
+ 		} else {
+ 			sender.Handler = h264.RepairAVCC(track.Codec, sender.Handler)
+ 		}
+diff --git a/pkg/mp4/consumer.go b/pkg/mp4/consumer.go
+index cc00c1b..1e79151 100644
+--- a/pkg/mp4/consumer.go
++++ b/pkg/mp4/consumer.go
+@@ -79,10 +79,12 @@ func (c *Consumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
+ 
+ 	switch track.Codec.Name {
+ 	case core.CodecH264:
++		needSPS := h264.NeedsInBandSPS(codec)
+ 		handler.Handler = func(packet *rtp.Packet) {
+ 			keyframe := h264.IsKeyframe(packet.Payload)
+ 			if !c.start {
+-				if !keyframe {
++				// Start on a keyframe that can be decoded on its own (carries SPS/PPS when the SDP has none).
++				if !keyframe || (needSPS && !h264.HasParameterSets(packet.Payload)) {
+ 					return
+ 				}
+ 				c.start = true
+@@ -101,7 +103,7 @@ func (c *Consumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
+ 		}
+ 
+ 		if track.Codec.IsRTP() {
+-			handler.Handler = h264.RTPDepay(track.Codec, handler.Handler)
++			handler.Handler = h264.RTPDepayClean(track.Codec, handler.Handler)
+ 		} else {
+ 			handler.Handler = h264.RepairAVCC(track.Codec, handler.Handler)
+ 		}
+-- 
+2.50.1 (Apple Git-155)
+

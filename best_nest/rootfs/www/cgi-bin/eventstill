@@ -1,0 +1,16 @@
+#!/bin/sh
+. /tmp/bestnest.env 2>/dev/null
+. /usr/local/bin/alerts.sh
+# GET /cgi-bin/eventstill?src=<stream>&t=<event time, epoch seconds>&nest=<url-encoded HA path of the Nest event media>:
+# starts event_still.sh in the background (the camera's dashboard poster from Nest's picture of the event) and returns
+# at once. Used by build/camera_snapshots.py on doorbell events.
+printf 'Content-Type: text/plain\r\n\r\n'
+src=$(echo "$QUERY_STRING" | sed -n 's/.*src=\([a-z_]*\).*/\1/p')
+t=$(echo "$QUERY_STRING" | sed -n 's/.*[?&]t=\([0-9]*\).*/\1/p; s/^t=\([0-9]*\).*/\1/p' | head -1)
+raw=$(echo "$QUERY_STRING" | sed -n 's/.*nest=\([^&]*\).*/\1/p')
+# URL-decode, then allow only what a Nest media path can contain (it must be one of HA's /api/nest/event_media/ paths).
+nest=$(echo "$raw" | sed 's/%2[Ff]/\//g; s/%3[Dd]/=/g; s/%2[Bb]/+/g' | tr -cd 'A-Za-z0-9/_=+-')
+case "$nest" in /api/nest/event_media/*) ;; *) echo "bad nest path"; exit 0 ;; esac
+if [ -z "$src" ]; then echo "missing src"; exit 0; fi
+setsid /usr/local/bin/event_still.sh "$src" "$nest" "${t:-}" </dev/null >/dev/null 2>&1 &
+echo queued

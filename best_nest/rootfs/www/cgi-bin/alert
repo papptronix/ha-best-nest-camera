@@ -1,0 +1,25 @@
+#!/bin/sh
+. /tmp/bestnest.env 2>/dev/null
+. /usr/local/bin/alerts.sh
+# GET /cgi-bin/alert?slot=<NN>&src=<stream>&name=<alert name>&secs=<seconds>[&nest=<url-encoded HA path of the Nest
+# event's clip>]: points alert view slot NN
+# (camera.alert_view_NN) at this alert, then starts alert_record.sh in the background and returns at once. Called by
+# script.security_alert_media just before it sends the notification, so the slot is ready when the iPhone asks for it.
+printf 'Content-Type: text/plain\r\n\r\n'
+slot=$(echo "$QUERY_STRING" | sed -n 's/.*slot=\([0-9][0-9]\).*/\1/p')
+src=$(echo "$QUERY_STRING" | sed -n 's/.*src=\([a-z_]*\).*/\1/p')
+name=$(echo "$QUERY_STRING" | sed -n 's/.*name=\([A-Za-z0-9_]*\).*/\1/p')
+secs=$(echo "$QUERY_STRING" | sed -n 's/.*secs=\([0-9]*\).*/\1/p')
+# Nest's own clip of the event (the doorbell's: 10 frames across the event), which alert_record.sh saves as
+# slots/<NN>_clip.mp4 for alertview's replay. URL-decoded, then only what a Nest media path can contain.
+raw=$(echo "$QUERY_STRING" | sed -n 's/.*nest=\([^&]*\).*/\1/p')
+nest=$(echo "$raw" | sed 's/%2[Ff]/\//g; s/%3[Dd]/=/g; s/%2[Bb]/+/g' | tr -cd 'A-Za-z0-9/_=+-')
+case "$nest" in /api/nest/event_media/*) ;; *) nest="" ;; esac
+if [ -z "$slot" ] || [ -z "$src" ] || [ -z "$name" ]; then echo "missing slot, src or name"; exit 0; fi
+[ "${secs:-20}" -gt 60 ] && secs=60
+SLOTS=$ALERTS/slots; mkdir -p "$SLOTS"
+rm -f "$SLOTS/$slot.jpg" "$SLOTS/${slot}_event.jpg" "$SLOTS/${slot}_clip.mp4" "$SLOTS/${slot}_motion.jpg"
+# "<stream> <name> <epoch seconds> " (alertview / alertstill read it; alert_record.sh checks the name).
+printf '%s %s %s \n' "$src" "$name" "$(date +%s)" > "$SLOTS/$slot"
+setsid /usr/local/bin/alert_record.sh "$src" "$name" "${secs:-20}" "$slot" "$nest" </dev/null >/dev/null 2>&1 &
+echo ok

@@ -1,0 +1,47 @@
+From 65549fae6816000de898ab7d10b16c5a91bb4f83 Mon Sep 17 00:00:00 2001
+From: Ethan Papp <papptronix@gmail.com>
+Date: Thu, 29 Oct 2026 15:06:11 -0700
+Subject: [PATCH 6/6] streams: request a keyframe when a consumer joins a
+ running stream
+
+Nest sends a keyframe every ~7.5 s unless asked, so a new consumer of a
+running stream (ffmpeg transcode, mp4/mjpeg client) waited up to that
+long for its first frame. Ask at attach and again a second later.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ internal/streams/add_consumer.go | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/internal/streams/add_consumer.go b/internal/streams/add_consumer.go
+index 7400ce6..1ca804a 100644
+--- a/internal/streams/add_consumer.go
++++ b/internal/streams/add_consumer.go
+@@ -3,6 +3,7 @@ package streams
+ import (
+ 	"errors"
+ 	"strings"
++	"time"
+ 
+ 	"github.com/AlexxIT/go2rtc/pkg/core"
+ )
+@@ -67,6 +68,16 @@ func (s *Stream) AddConsumer(cons core.Consumer) (err error) {
+ 						log.Info().Err(err).Msg("[streams] can't add track")
+ 						continue
+ 					}
++					// A viewer joining a running stream (ffmpeg transcoding it, an mp4/mjpeg client) can only start at
++					// a keyframe, which Nest sends every ~7.5 s unless asked: ask now, and again once the consumer has
++					// had a second to start reading. No-op for producers that can't ask (only Nest WebRTC can).
++					if prodMedia.Kind == core.KindVideo {
++						track.RequestKeyframe()
++						go func(t *core.Receiver) {
++							time.Sleep(time.Second)
++							t.RequestKeyframe()
++						}(track)
++					}
+ 
+ 				case core.DirectionSendonly:
+ 					log.Trace().Msgf("[streams] match cons=%d => prod=%d", consN, prodN)
+-- 
+2.50.1 (Apple Git-155)
+

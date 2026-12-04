@@ -1,0 +1,26 @@
+{
+  "domain": "best_nest",
+  "name": "BestNest",
+  "after_dependencies": [
+    "hassio",
+    "nest"
+  ],
+  "codeowners": [
+    "@papptronix"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "frontend",
+    "http",
+    "media_source",
+    "panel_custom",
+    "websocket_api"
+  ],
+  "documentation": "https://github.com/papptronix/ha-best-nest",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/papptronix/ha-best-nest/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.10.0"
+}
