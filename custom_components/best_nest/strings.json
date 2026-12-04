@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "BestNest",
-        "description": "Shows the Nest camera events the BestNest add-on records: a BestNest page in the sidebar and a card for your dashboards. Install and start the BestNest add-on first (Settings > Add-ons > Add-on store > Repositories: https://github.com/papptronix/ha-best-nest)."
+        "description": "Shows the Nest camera events the BestNest add-on records: a BestNest page in the sidebar and a card for your dashboards. Install and start the BestNest add-on first (Settings > Add-ons > Add-on store > Repositories: {repo})."
       }
     },
     "abort": {
