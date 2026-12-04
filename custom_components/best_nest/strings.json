@@ -113,7 +113,7 @@
     },
     "quick_look": {
       "name": "Quick look",
-      "description": "A few seconds of a camera as a small moving picture (media folder bestnest/.looks/<name>.webp); event bestnest_look_ready when done.",
+      "description": "A few seconds of a camera as a small moving picture (media folder bestnest/.looks/NAME.webp); event bestnest_look_ready when done.",
       "fields": {
         "camera": {
           "name": "Camera",

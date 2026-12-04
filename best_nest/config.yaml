@@ -8,7 +8,6 @@ url: https://github.com/papptronix/ha-best-nest
 arch: [aarch64, amd64]
 init: false
 startup: services
-boot: auto
 host_network: true
 homeassistant_api: true
 map:
