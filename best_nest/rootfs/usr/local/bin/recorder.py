@@ -13,6 +13,7 @@ import datetime
 import json
 import os
 import re
+import time
 import subprocess
 import sys
 
@@ -25,6 +26,7 @@ HISTORY = "/usr/local/bin/history.sh"
 KINDS = {"camera_person": "person", "camera_motion": "motion", "camera_sound": "sound", "doorbell_chime": "ring"}
 STREET = re.compile(r"sidewalk|street|road", re.I)  # zones that say least: the most specific other zone wins
 REPEAT_S = 300  # the same Nest event (id + kind) seen again within this long is the same event
+WARM_GAP_S = 60  # one doorbell warm-up per visit: a visit sends 2-3 events, and each extra warm-up costs keyframes
 ROOT = os.environ.get("BN_ROOT", "/media/bestnest")
 # For the Best Nest Camera integration and its card (they read these; the add-on writes them): which camera each stream is,
 # and the Nest zone names behind the zone slugs in the file names.
@@ -80,6 +82,7 @@ class Recorder:
         self.home = None    # zone.home: people at home ("0" = nobody)
         self.seen = {}      # (event id, kind) -> when, for repeats
         self.media = set()  # event ids whose Nest clip was already asked for
+        self.warmed = {}    # stream -> when its last warm-up started
         self.unmatched = set()
         try:
             self.zones = json.load(open(ZONES_FILE))
@@ -156,7 +159,13 @@ class Recorder:
         run = lambda *a: subprocess.Popen(list(a), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                           stderr=subprocess.DEVNULL, start_new_session=True)
         if self.opts.get("warm_doorbell", True) and "doorbell" in stream and kind in ("person", "ring"):
-            run("/usr/local/bin/warm.sh", stream, "120")
+            # Not again within a minute: the early copy of an event, Nest's own a few seconds later and its repeat when
+            # the clip is ready would each restart the warm-up, and every restart makes the doorbell send extra
+            # keyframes over its Wi-Fi. Not an id match: a visit that starts as motion becomes a person only later.
+            now = time.monotonic()
+            if now - self.warmed.get(stream, -WARM_GAP_S) >= WARM_GAP_S:
+                self.warmed[stream] = now
+                run("/usr/local/bin/warm.sh", stream, "120")
         if str(media).startswith("/api/nest/event_media/"):
             try:
                 t = int(datetime.datetime.fromisoformat(str(data.get("timestamp"))).timestamp())
