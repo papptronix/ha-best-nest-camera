@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg" cx="0.5" cy="0.38" r="0.75">
+      <stop offset="0" stop-color="#23201b"/>
+      <stop offset="0.6" stop-color="#0d0c0a"/>
+      <stop offset="1" stop-color="#030303"/>
+    </radialGradient>
+    <!-- polished gold: alternating bright and dark bands read as metal -->
+    <linearGradient id="metal" gradientUnits="userSpaceOnUse" x1="96" y1="84" x2="416" y2="428">
+      <stop offset="0" stop-color="#6b4709"/>
+      <stop offset="0.14" stop-color="#c8922a"/>
+      <stop offset="0.27" stop-color="#fff4c2"/>
+      <stop offset="0.36" stop-color="#e2b54a"/>
+      <stop offset="0.5" stop-color="#7d560f"/>
+      <stop offset="0.63" stop-color="#d9a940"/>
+      <stop offset="0.74" stop-color="#fff0b0"/>
+      <stop offset="0.86" stop-color="#b9862a"/>
+      <stop offset="1" stop-color="#5e3e08"/>
+    </linearGradient>
+    <linearGradient id="metal2" gradientUnits="userSpaceOnUse" x1="140" y1="200" x2="380" y2="330">
+      <stop offset="0" stop-color="#9b6d18"/>
+      <stop offset="0.3" stop-color="#f6dc8a"/>
+      <stop offset="0.5" stop-color="#fffbe6"/>
+      <stop offset="0.7" stop-color="#e0b44c"/>
+      <stop offset="1" stop-color="#8e6214"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f3d98a" stop-opacity=".85"/>
+      <stop offset=".5" stop-color="#7a5512" stop-opacity=".45"/>
+      <stop offset="1" stop-color="#f3d98a" stop-opacity=".75"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffd877" stop-opacity=".16"/>
+      <stop offset="1" stop-color="#ffd877" stop-opacity="0"/>
+    </radialGradient>
+      <linearGradient id="airgold" gradientUnits="userSpaceOnUse" x1="142" y1="0" x2="374" y2="0">
+      <stop offset="0" stop-color="#a87a22" stop-opacity="0"/>
+      <stop offset="0.2" stop-color="#e6bf5c" stop-opacity="1"/>
+      <stop offset="0.45" stop-color="#fff5d0" stop-opacity="1"/>
+      <stop offset="0.62" stop-color="#f2d27c" stop-opacity="1"/>
+      <stop offset="0.8" stop-color="#c89634" stop-opacity="1"/>
+      <stop offset="1" stop-color="#8e6214" stop-opacity="0"/>
+    </linearGradient>
+      <radialGradient id="sky" cx="0.5" cy="0.32" r="0.7">
+      <stop offset="0" stop-color="#1a1c2c"/>
+      <stop offset="0.7" stop-color="#0a0b12"/>
+      <stop offset="1" stop-color="#050507"/>
+    </radialGradient>
+    <radialGradient id="twinkle" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffe9a8" stop-opacity=".45"/>
+      <stop offset="1" stop-color="#ffe9a8" stop-opacity="0"/>
+    </radialGradient>
+      <radialGradient id="innershade" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0.82" stop-color="#000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000" stop-opacity=".65"/>
+    </radialGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#fffbe8" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#fffbe8" stop-opacity=".75"/>
+      <stop offset="1" stop-color="#fffbe8" stop-opacity="0"/>
+    </linearGradient>
+      <radialGradient id="iris" cx="0.42" cy="0.38" r="0.7">
+      <stop offset="0" stop-color="#2a3354"/>
+      <stop offset="0.55" stop-color="#11162a"/>
+      <stop offset="1" stop-color="#05060b"/>
+    </radialGradient>
+    <radialGradient id="pupil" cx="0.4" cy="0.35" r="0.7">
+      <stop offset="0" stop-color="#1b1f33"/>
+      <stop offset="1" stop-color="#010102"/>
+    </radialGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="496" height="496" rx="112" fill="url(#bg)"/>
+  <rect x="19" y="19" width="474" height="474" rx="101" fill="none" stroke="url(#rim)" stroke-width="2.5"/>
+  <circle cx="256" cy="256" r="196" fill="url(#glow)"/>
+  <circle cx="256" cy="256" r="130" fill="url(#sky)"/>
+  <circle cx="256" cy="256" r="130" fill="url(#innershade)"/>
+  <!-- the lens barrel: a thick polished gold band with bevelled edges -->
+  <circle cx="256" cy="256" r="150" fill="none" stroke="url(#metal)" stroke-width="42"/>
+  <circle cx="256" cy="256" r="171" fill="none" stroke="#3b2805" stroke-opacity=".75" stroke-width="1.5"/>
+  <circle cx="256" cy="256" r="129" fill="none" stroke="#3b2805" stroke-opacity=".7" stroke-width="2"/>
+  <circle cx="256" cy="256" r="163" fill="none" stroke="#fff8dc" stroke-opacity=".35" stroke-width="2"/>
+  <path d="M150 168 A 150 150 0 0 1 362 168" fill="none" stroke="url(#sheen)" stroke-width="7" stroke-linecap="round" opacity=".55"/>
+  <!-- the glass: an inner gold ring, the iris and the pupil -->
+  <circle cx="256" cy="256" r="100" fill="none" stroke="url(#metal2)" stroke-width="3" opacity=".75"/>
+  <circle cx="256" cy="256" r="82" fill="url(#iris)"/>
+  <circle cx="256" cy="256" r="82" fill="none" stroke="#c89634" stroke-opacity=".35" stroke-width="1.5"/>
+  <circle cx="256" cy="256" r="58" fill="none" stroke="#e6bf5c" stroke-opacity=".22" stroke-width="1.2"/>
+  <circle cx="256" cy="256" r="36" fill="url(#pupil)"/>
+  <circle cx="256" cy="256" r="36" fill="none" stroke="url(#metal2)" stroke-width="1.6" opacity=".6"/>
+  <!-- reflections on the glass -->
+  <path d="M206 222 A 58 58 0 0 1 250 196" fill="none" stroke="url(#glass)" stroke-width="9" stroke-linecap="round" opacity=".55"/>
+  <circle cx="238" cy="238" r="7" fill="#fffbe8" opacity=".55"/>
+  <circle cx="226" cy="252" r="3" fill="#fffbe8" opacity=".35"/>
+  <!-- the glint: a gold sparkle on the lens -->
+  <circle cx="300" cy="212" r="34" fill="url(#twinkle)"/>
+  <path d="M300,186 Q306.24,205.76 326,212 Q306.24,218.24 300,238 Q293.76,218.24 274,212 Q293.76,205.76 300,186 Z" fill="url(#metal2)"/>
+  <path d="M336,174 Q337.92,180.08 344,182 Q337.92,183.92 336,190 Q334.08,183.92 328,182 Q334.08,180.08 336,174 Z" fill="url(#metal2)" opacity=".9"/>
+  <circle cx="196" cy="300" r="2.4" fill="#f3d98a" opacity=".6"/>
+  <circle cx="320" cy="304" r="1.8" fill="#f3d98a" opacity=".5"/>
+</svg>
