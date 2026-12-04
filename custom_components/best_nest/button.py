@@ -1,4 +1,4 @@
-"""BestNest buttons: Snooze alerts 15 min ("It's me"), Reset away alert."""
+"""Best Nest Camera buttons: Snooze alerts 15 min ("It's me"), Reset away alert."""
 from __future__ import annotations
 
 from homeassistant.components.button import ButtonEntity
@@ -15,7 +15,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
 
 
 class SnoozeButton(ButtonEntity):
-    _attr_name = "BestNest snooze alerts 15 min"
+    _attr_name = "Best Nest Camera snooze alerts 15 min"
     _attr_unique_id = f"{DOMAIN}_snooze_15_min"
     _attr_icon = "mdi:bell-sleep"
     entity_id = "button.bestnest_snooze_15_min"
@@ -25,7 +25,7 @@ class SnoozeButton(ButtonEntity):
 
 
 class ResetButton(ButtonEntity):
-    _attr_name = "BestNest reset away alert"
+    _attr_name = "Best Nest Camera reset away alert"
     _attr_unique_id = f"{DOMAIN}_reset_away_alert"
     _attr_icon = "mdi:shield-refresh"
     entity_id = "button.bestnest_reset_away_alert"

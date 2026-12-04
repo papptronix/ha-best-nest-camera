@@ -74,7 +74,7 @@ def main():
     if not streams:
         print("nestconfig: no Nest cameras found")
         return 1
-    lines = ["# Written by the BestNest add-on from Home Assistant's Google Nest integration at each start. Holds your",
+    lines = ["# Written by the Best Nest Camera add-on from Home Assistant's Google Nest integration at each start. Holds your",
              "# Nest login: don't share it. To use your own go2rtc config instead, set the add-on's go2rtc_config option.",
              "api:", '  listen: "127.0.0.1:1984"', "rtsp:", '  listen: "127.0.0.1:8554"', "webrtc:", '  listen: ":8555"',
              "streams:"]

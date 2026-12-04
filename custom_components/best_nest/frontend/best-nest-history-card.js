@@ -1,4 +1,4 @@
-// BestNest history card: the Nest camera events BestNest recorded, with their clips, laid out like the Nest app's event
+// Best Nest Camera history card: the Nest camera events Best Nest Camera recorded, with their clips, laid out like the Nest app's event
 // list: the clip on top, a "Today" day picker and a filter button under it, then one rounded card per event (square
 // picture, "Person · <zone>", "3:06 PM · 17 sec"; on a day with more than one camera the camera comes first).
 // The square picture moves: the add-on's preview.sh makes a 1.5 s loop of the moment with the most movement, cropped to
@@ -11,7 +11,7 @@
 // A camera's own timeline: with a camera picked (its chip, or <url_path>?camera=<stream>) the player shows that camera
 // live (when the WebRTC Camera card is installed) until an event is tapped. &day=<YYYY-MM-DD>&event=<file base> opens
 // one event.
-// Config (all optional; the BestNest integration supplies them, best_nest/config): root, sensor, keep_days, cameras
+// Config (all optional; the Best Nest Camera integration supplies them, best_nest/config): root, sensor, keep_days, cameras
 // {stream: name} (filter order), zones {file slug: Nest's zone name} (filter order), live {stream: webrtc-camera card
 // config}, fill (the card fills the screen, the list scrolls), scope (when it records, shown under the list),
 // url_path (the page the card lives on, for links).
@@ -161,7 +161,7 @@ class BestNestHistoryCard extends HTMLElement {
     this.toggleAttribute("dark", !!(h.themes && h.themes.darkMode));
     if (this._liveEl) this._liveEl.hass = h;
     if (first) {
-      // Camera names, zone names, how long clips are kept: from the BestNest integration (anything the dashboard set wins).
+      // Camera names, zone names, how long clips are kept: from the Best Nest Camera integration (anything the dashboard set wins).
       this._ws({ type: "best_nest/config" }).then((r) => {
         for (const [k, v] of Object.entries(r || {})) if (!(k in this._own)) this.c[k] = v;
         if (this._days) this._render();
@@ -747,7 +747,7 @@ class BestNestHistoryCard extends HTMLElement {
     } else {
       el = document.createElement("webrtc-camera");
       el.__noHistory = true;   // no history icon on the live picture of the history page itself
-      el.__bestnest = true;    // BestNest's camera behaviour (best-nest-camera-card.js: WebRTC first, ...)
+      el.__bestnest = true;    // Best Nest Camera's camera behaviour (best-nest-camera-card.js: WebRTC first, ...)
       const base = window.bestNestCameraConfig ? window.bestNestCameraConfig(s, "") : { url: s, muted: true, ui: true, intersection: 0 };
       el.setConfig(Object.assign(base, (this.c.live || {})[s] || {}));
     }
@@ -785,7 +785,7 @@ class BestNestHistoryCard extends HTMLElement {
 
 if (!customElements.get("best-nest-history-card")) customElements.define("best-nest-history-card", BestNestHistoryCard);
 window.customCards = window.customCards || [];
-window.customCards.push({ type: "best-nest-history-card", name: "BestNest history",
+window.customCards.push({ type: "best-nest-history-card", name: "Best Nest Camera history",
   description: "Your Nest cameras' recorded events, Nest-app style, with moving thumbnails and a box that follows motion." });
 
 // The sidebar page (the integration registers it): the card filling the page.
@@ -805,9 +805,9 @@ class BestNestPanel extends HTMLElement {
 if (!customElements.get("best-nest-panel")) customElements.define("best-nest-panel", BestNestPanel);
 
 // ---------- the timeline card ----------
-// BestNest timeline: the latest events across all cameras (sensor.bestnest_timeline's entries, newest first): a moving
+// Best Nest Camera timeline: the latest events across all cameras (sensor.bestnest_timeline's entries, newest first): a moving
 // thumbnail, "Front Yard · Person", the AI caption when there is one, the time. New since "Mark as seen" get a dot.
-// A tap opens that event on the BestNest page. Config: entity, max (rows, default 6), title.
+// A tap opens that event on the Best Nest Camera page. Config: entity, max (rows, default 6), title.
 const TL_KIND = { ring: "Doorbell", person: "Person", motion: "Motion", sound: "Sound", test: "Test", open: "Door opened", unlock: "Door unlocked" };
 const tlSigned = new Map();
 class BestNestTimelineCard extends HTMLElement {
@@ -901,5 +901,5 @@ class BestNestTimelineCard extends HTMLElement {
   }
 }
 if (!customElements.get("best-nest-timeline-card")) customElements.define("best-nest-timeline-card", BestNestTimelineCard);
-window.customCards.push({ type: "best-nest-timeline-card", name: "BestNest timeline",
+window.customCards.push({ type: "best-nest-timeline-card", name: "Best Nest Camera timeline",
   description: "The latest camera events across all your Nest cameras, with optional AI captions." });

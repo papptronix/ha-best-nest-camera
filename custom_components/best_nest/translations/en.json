@@ -2,18 +2,18 @@
   "config": {
     "step": {
       "user": {
-        "title": "BestNest",
-        "description": "Shows the Nest camera events the BestNest add-on records: a BestNest page in the sidebar and a card for your dashboards. Install and start the BestNest add-on first (Settings > Add-ons > Add-on store > Repositories: {repo})."
+        "title": "Best Nest Camera",
+        "description": "Shows the Nest camera events the Best Nest Camera add-on records: a Best Nest Camera page in the sidebar and a card for your dashboards. Install and start the Best Nest Camera add-on first (Settings > Add-ons > Add-on store > Repositories: {repo})."
       }
     },
     "abort": {
-      "single_instance_allowed": "BestNest is already set up."
+      "single_instance_allowed": "Best Nest Camera is already set up."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "BestNest options",
+        "title": "Best Nest Camera options",
         "description": "AI captions: pick an AI task (set up an AI provider such as OpenAI, Anthropic or Google Gemini first) and person and doorbell events on the timeline get a one-line description of the picture. The picture is sent to that provider. Leave empty for no captions.",
         "data": {
           "ai_task_entity": "AI task for captions (optional)",
@@ -59,7 +59,7 @@
   "services": {
     "send_alert": {
       "name": "Send camera alert",
-      "description": "A notification with the camera's alert view: live for the first seconds, then the alert's recording with a box following what moved. With an AI task in BestNest's options, it adds what the camera sees and relabels false alarms.",
+      "description": "A notification with the camera's alert view: live for the first seconds, then the alert's recording with a box following what moved. With an AI task in Best Nest Camera's options, it adds what the camera sees and relabels false alarms.",
       "fields": {
         "camera": {
           "name": "Camera",
@@ -83,7 +83,7 @@
         },
         "describe": {
           "name": "Describe with AI",
-          "description": "Add what the camera sees (needs an AI task in BestNest's options)."
+          "description": "Add what the camera sees (needs an AI task in Best Nest Camera's options)."
         },
         "seconds": {
           "name": "Recording length",

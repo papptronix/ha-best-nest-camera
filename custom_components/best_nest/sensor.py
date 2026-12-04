@@ -1,4 +1,4 @@
-"""BestNest last event: when the add-on last added a file (and which camera, which day), so the card refreshes."""
+"""Best Nest Camera last event: when the add-on last added a file (and which camera, which day), so the card refreshes."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -21,7 +21,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
 class TimelineSensor(SensorEntity):
     """How many timeline entries are new since "Mark as seen"; the entries (newest first) in its attributes."""
 
-    _attr_name = "BestNest timeline"
+    _attr_name = "Best Nest Camera timeline"
     _attr_unique_id = f"{DOMAIN}_timeline"
     _attr_icon = "mdi:timeline-clock-outline"
     _attr_should_poll = False
@@ -46,7 +46,7 @@ class TimelineSensor(SensorEntity):
 
 
 class LastEventSensor(RestoreSensor):
-    _attr_name = "BestNest last event"
+    _attr_name = "Best Nest Camera last event"
     _attr_unique_id = f"{DOMAIN}_last_event"
     _attr_device_class = SensorDeviceClass.TIMESTAMP
     _attr_icon = "mdi:cctv"
@@ -81,7 +81,7 @@ ICONS = {"Disarmed": "mdi:shield-off-outline", "Guest home": "mdi:shield-account
 class SecuritySensor(SensorEntity):
     """Which alerts are on right now: Disarmed / Guest home / Vacation / Away / Night / Home; snoozes in attributes."""
 
-    _attr_name = "BestNest security"
+    _attr_name = "Best Nest Camera security"
     _attr_unique_id = f"{DOMAIN}_security"
     _attr_should_poll = False
     _attr_device_class = SensorDeviceClass.ENUM

@@ -1,4 +1,4 @@
-"""BestNest alert views: camera.bestnest_alert_view_01..NN, one per recent alert (they go round).
+"""Best Nest Camera alert views: camera.bestnest_alert_view_01..NN, one per recent alert (they go round).
 
 What a notification shows: its picture is the view's still (the alert's frame; the moment with the most movement once
 the recording is done), and pressing it plays the view: the camera live for the first seconds after the alert, then
@@ -42,7 +42,7 @@ class Snapshot(Camera):
         super().__init__()
         self.bn_stream = stream   # not self.stream: that's Home Assistant's own camera stream
         self.path = os.path.join(folder, ".snapshots", f"{stream}.jpg")
-        self._attr_name = f"BestNest {name} snapshot"
+        self._attr_name = f"Best Nest Camera {name} snapshot"
         self._attr_unique_id = f"{DOMAIN}_{stream}_snapshot"
         self.entity_id = f"camera.bestnest_{stream}_snapshot"   # predictable for dashboards, whatever the camera's name
         self._t: float | None = None
@@ -81,7 +81,7 @@ class AlertView(Camera):
     def __init__(self, n: int) -> None:
         super().__init__()
         self.slot = f"{n:02d}"
-        self._attr_name = f"BestNest alert view {self.slot}"
+        self._attr_name = f"Best Nest Camera alert view {self.slot}"
         self._attr_unique_id = f"{DOMAIN}_alert_view_{self.slot}"
         self.entity_id = f"camera.bestnest_alert_view_{self.slot}"
         self._attr_entity_registry_visible_default = False  # used by notifications, not dashboards
@@ -116,7 +116,7 @@ class LastPerson(Camera):
         super().__init__()
         self.bn_stream = stream
         self.folder = os.path.join(folder, ".looks")
-        self._attr_name = f"BestNest {name} last person"
+        self._attr_name = f"Best Nest Camera {name} last person"
         self._attr_unique_id = f"{DOMAIN}_{stream}_last_person"
         self.entity_id = f"camera.bestnest_{stream}_last_person"
 
@@ -161,7 +161,7 @@ class WatchLook(Camera):
         super().__init__()
         self.watch = watch
         self.folder = os.path.join(folder, ".looks")
-        self._attr_name = f"BestNest {watch} look"
+        self._attr_name = f"Best Nest Camera {watch} look"
         self._attr_unique_id = f"{DOMAIN}_{watch}_look"
         self.entity_id = f"camera.bestnest_{watch}_look"
 

@@ -1,6 +1,6 @@
 #!/usr/bin/with-contenv sh
 # (with-contenv: Home Assistant's base image keeps the add-on's environment, SUPERVISOR_TOKEN and TZ, for scripts that ask)
-# BestNest: go2rtc (unless an existing one is used) and the recorder, each started again if it exits.
+# Best Nest Camera: go2rtc (unless an existing one is used) and the recorder, each started again if it exits.
 O=/data/options.json
 opt() { jq -r "$1" "$O"; }
 GO2RTC=$(opt '.go2rtc'); CONFIG=$(opt '.go2rtc_config // ""'); URL=$(opt '.go2rtc_url')
@@ -8,7 +8,7 @@ GO2RTC=$(opt '.go2rtc'); CONFIG=$(opt '.go2rtc_config // ""'); URL=$(opt '.go2rt
 if [ "$GO2RTC" = auto ]; then
   if curl -s -m 3 -o /dev/null "${URL%/}/api"; then
     GO2RTC=external
-    echo "go2rtc is already running at $URL: recording through it (BestNest's Nest fixes apply only to its own go2rtc)"
+    echo "go2rtc is already running at $URL: recording through it (Best Nest Camera's Nest fixes apply only to its own go2rtc)"
   else
     GO2RTC=built_in
   fi
@@ -26,7 +26,7 @@ umask 077
 } > /tmp/bestnest.env
 printf '%s' "$SUPERVISOR_TOKEN" > /tmp/supervisor_token
 umask 022
-# For the BestNest integration: how long clips are kept and when they're recorded (shown under the history list).
+# For the Best Nest Camera integration: how long clips are kept and when they're recorded (shown under the history list).
 jq '{keep_days, record}' "$O" > "$ROOT/.settings.json"
 umask 077
 printf '%s' "$TZ" > /tmp/tz

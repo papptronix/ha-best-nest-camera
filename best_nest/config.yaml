@@ -1,10 +1,10 @@
-name: BestNest
-version: "0.6.2"
+name: Best Nest Camera
+version: "0.6.3"
 slug: best_nest
 description: >-
   Local event history for Nest cameras: every person, motion, sound or doorbell event recorded as a short clip with a
   moving thumbnail, plus a patched go2rtc that keeps Nest streams working. Not affiliated with Google.
-url: https://github.com/papptronix/ha-best-nest
+url: https://github.com/papptronix/ha-best-nest-camera
 arch: [aarch64, amd64]
 init: false
 startup: services

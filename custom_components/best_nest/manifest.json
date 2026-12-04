@@ -1,6 +1,6 @@
 {
   "domain": "best_nest",
-  "name": "BestNest",
+  "name": "Best Nest Camera",
   "after_dependencies": [
     "hassio",
     "nest"
@@ -16,11 +16,11 @@
     "panel_custom",
     "websocket_api"
   ],
-  "documentation": "https://github.com/papptronix/ha-best-nest",
+  "documentation": "https://github.com/papptronix/ha-best-nest-camera",
   "integration_type": "service",
   "iot_class": "local_push",
-  "issue_tracker": "https://github.com/papptronix/ha-best-nest/issues",
+  "issue_tracker": "https://github.com/papptronix/ha-best-nest-camera/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.10.0"
+  "version": "0.10.1"
 }

@@ -1,4 +1,4 @@
-"""BestNest AI watches (need an AI task in the options; each is off until set in the alert settings).
+"""Best Nest Camera AI watches (need an AI task in the options; each is off until set in the alert settings).
 
 Package at the door (settings `package`: {camera, door?, notify, url?}):
 - someone at that camera (a doorbell's person or ring event): the AI looks at Nest's own picture of the event and says
@@ -117,7 +117,7 @@ class Watches:
                  "attachments": [{"media_content_id": media, "media_content_type": mime}]},
                 blocking=True, return_response=True)
         except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("BestNest %s failed: %s", task, err)
+            _LOGGER.warning("Best Nest Camera %s failed: %s", task, err)
             return None
         d = (resp or {}).get("data") if isinstance(resp, dict) else None
         return d if isinstance(d, dict) else None
@@ -156,7 +156,7 @@ class Watches:
                 await self.hass.services.async_call(domain, svc, {"title": title, "message": message, "data": data},
                                                     blocking=True)
             except Exception as err:  # noqa: BLE001
-                _LOGGER.warning("BestNest watch: %s failed: %s", t, err)
+                _LOGGER.warning("Best Nest Camera watch: %s failed: %s", t, err)
 
     # ---- package at the door ----
     @callback

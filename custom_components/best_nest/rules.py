@@ -1,4 +1,4 @@
-"""BestNest alert rules: which camera (or sensor) alerts when, how loudly, and the switches that quiet them.
+"""Best Nest Camera alert rules: which camera (or sensor) alerts when, how loudly, and the switches that quiet them.
 
 A rule says what sets it off (Nest camera events, optionally only in some of a camera's zones, or sensors), when it
 counts (away, home, night, vacation, plus any templates), and what goes out (title, message, level, buttons). It then
@@ -205,7 +205,7 @@ class Security:
         try:
             return Template(tpl, self.hass).async_render(variables, parse_result=not text)
         except Exception as err:  # noqa: BLE001 - a broken template in one rule shouldn't stop the others
-            _LOGGER.warning("BestNest rule template failed (%s): %s", tpl[:80], err)
+            _LOGGER.warning("Best Nest Camera rule template failed (%s): %s", tpl[:80], err)
             return "" if text else None
 
     def _true(self, tpl: Any, variables: dict) -> bool:

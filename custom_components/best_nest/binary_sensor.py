@@ -18,7 +18,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
 
 
 class PackageSensor(BinarySensorEntity):
-    _attr_name = "BestNest package at the door"
+    _attr_name = "Best Nest Camera package at the door"
     _attr_unique_id = f"{DOMAIN}_package_at_the_door"
     _attr_icon = "mdi:package-variant-closed"
     _attr_should_poll = False

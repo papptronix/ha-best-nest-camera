@@ -1,4 +1,4 @@
-# BestNest: go2rtc (official source + the patches in patches/) and the event recorder.
+# Best Nest Camera: go2rtc (official source + the patches in patches/) and the event recorder.
 ARG BUILD_FROM=ghcr.io/home-assistant/aarch64-base:3.20
 
 FROM golang:1.24-alpine AS go2rtc

@@ -5,7 +5,7 @@
    yellow box following what moved.
 2. The notification goes out at once (critical if asked) with that view: its picture is the alert's frame, and pressing
    it (on iOS) plays the view.
-3. With an AI task chosen in BestNest's options and `describe` on: once the add-on has a sharp frame, the AI says what
+3. With an AI task chosen in Best Nest Camera's options and `describe` on: once the add-on has a sharp frame, the AI says what
    it shows and the notification is updated quietly ("A delivery driver is leaving a parcel at the door."). A doorbell's
    own picture of the event, when Nest sends one, is shown to the AI too, and becomes the alert's picture if it shows
    the visitor better. When the AI can't see the alert's subject, it looks again at the recording's moment with the
@@ -134,8 +134,8 @@ async def _send(hass: HomeAssistant, entry, data: dict[str, Any]) -> None:
     level = data.get("level") or ("critical" if data["critical"] else "active")
     push = data["data"].get("push") or _push(level)
     if not stream:
-        # Not one of BestNest's cameras: a plain notification with the camera's picture.
-        _LOGGER.debug("BestNest alert: no camera stream for %s", data["camera"])
+        # Not one of Best Nest Camera's cameras: a plain notification with the camera's picture.
+        _LOGGER.debug("Best Nest Camera alert: no camera stream for %s", data["camera"])
         extra = {**({"entity_id": data["camera"]} if data["camera"].startswith("camera.") else {}),
                  **({"url": data["url"]} if data.get("url") else {}),
                  **{k: v for k, v in data["data"].items() if k != "push"}, "push": push}
@@ -169,7 +169,7 @@ async def _send(hass: HomeAssistant, entry, data: dict[str, Any]) -> None:
                                                          timeout=aiohttp.ClientTimeout(total=10)) as r:
                 await r.text()
         except (aiohttp.ClientError, TimeoutError) as err:
-            _LOGGER.warning("BestNest alert: the add-on didn't answer (%s); sending without the live view", err)
+            _LOGGER.warning("Best Nest Camera alert: the add-on didn't answer (%s); sending without the live view", err)
         tag = f"bestnest_{name}"
         base = {"entity_id": view, "tag": tag, "group": "bestnest", **({"url": data["url"]} if data.get("url") else {}),
                 **{k: v for k, v in data["data"].items() if k != "push"}}
@@ -181,7 +181,7 @@ async def _send(hass: HomeAssistant, entry, data: dict[str, Any]) -> None:
             try:
                 await _describe(hass, entry, ai, data, stream, slot, view, base, ready)
             except Exception:  # noqa: BLE001 - background task: say what went wrong
-                _LOGGER.exception("BestNest alert: the AI looks failed")
+                _LOGGER.exception("Best Nest Camera alert: the AI looks failed")
     finally:
         unsub()
 
@@ -256,11 +256,11 @@ async def _describe(hass: HomeAssistant, entry, ai: str, data: dict[str, Any], s
     attach = [_cam(view)] + ([_cam(picture)] if picture else [])
     prompt = DESCRIBE.format(camera=camera, title=title, message=message, p2=P2 if picture else "",
                              choose=CHOOSE if picture else " ") + cars
-    seen = await _ask(hass, ai, "BestNest alert picture", prompt, STRUCTURE, attach)
-    _LOGGER.debug("BestNest alert %s first look: %s", slot, seen)
+    seen = await _ask(hass, ai, "Best Nest Camera alert picture", prompt, STRUCTURE, attach)
+    _LOGGER.debug("Best Nest Camera alert %s first look: %s", slot, seen)
     described = str((seen or {}).get("description") or "").strip()
     if described:
-        await _log(hass, "BestNest alert picture", f"{title}: {described}", view)
+        await _log(hass, "Best Nest Camera alert picture", f"{title}: {described}", view)
         if picture and _int((seen or {}).get("show")) == 2:
             # Nest's picture shows the subject better: it becomes the alert's picture (and opens its replay).
             await hass.services.async_call(DOMAIN, "alert_picture", {"slot": int(slot), "source": picture}, blocking=True)
@@ -278,14 +278,14 @@ async def _describe(hass: HomeAssistant, entry, ai: str, data: dict[str, Any], s
         if motion and _yes(motion.get("moved"), False):
             prompt2 = SECOND.format(camera=camera, title=title, message=message, secs=secs,
                                     described=f" (described as: {described})" if described else "") + cars
-            seen2 = await _ask(hass, ai, "BestNest alert second look", prompt2, STRUCTURE2, [
+            seen2 = await _ask(hass, ai, "Best Nest Camera alert second look", prompt2, STRUCTURE2, [
                 _cam(view), {"media_content_id": f"media-source://media_source/local/{ROOT}/.alerts/slots/{slot}_motion.jpg",
                              "media_content_type": "image/jpeg"}])
-            _LOGGER.debug("BestNest alert %s second look: %s", slot, seen2)
+            _LOGGER.debug("Best Nest Camera alert %s second look: %s", slot, seen2)
             described2 = str((seen2 or {}).get("description") or "").strip()
             visible2 = _yes((seen2 or {}).get("subject_visible"), False)
             if visible2 and described2 and described2 != described:
-                await _log(hass, "BestNest alert second look", f"{title}: {described2}", view)
+                await _log(hass, "Best Nest Camera alert second look", f"{title}: {described2}", view)
                 await hass.services.async_call(DOMAIN, "alert_picture", {"slot": int(slot), "source": "motion"}, blocking=True)
                 await asyncio.sleep(2)
                 await _notify(hass, data["notify"], title, f"{described2}\n{message}".strip(), quiet)
@@ -293,7 +293,7 @@ async def _describe(hass: HomeAssistant, entry, ai: str, data: dict[str, Any], s
         return
     nothing_moved = bool(motion) and not _yes(motion.get("moved"), False)
     if described and not visible1 and not visible2 and (described2 or nothing_moved):
-        await _log(hass, "BestNest alert check", f"{title}: nobody seen on either look, probably a false alarm", view)
+        await _log(hass, "Best Nest Camera alert check", f"{title}: nobody seen on either look, probably a false alarm", view)
         why = " and nothing moved in the recording" if nothing_moved else " or the recording"
         await _notify(hass, data["notify"], "Probably a false alarm",
                       f"{described}\n{camera}: Nest flagged a person, but nobody's in the picture{why}.", quiet)
@@ -323,7 +323,7 @@ async def _log(hass: HomeAssistant, name: str, message: str, entity_id: str) -> 
         await hass.services.async_call("logbook", "log", {"name": name, "message": message, "entity_id": entity_id},
                                        blocking=True)
     except Exception as err:  # noqa: BLE001
-        _LOGGER.warning("BestNest: logbook entry failed: %s", err)
+        _LOGGER.warning("Best Nest Camera: logbook entry failed: %s", err)
 
 
 async def _notify(hass: HomeAssistant, targets: list[str], title: str, message: str, extra: dict) -> None:
@@ -335,7 +335,7 @@ async def _notify(hass: HomeAssistant, targets: list[str], title: str, message: 
         try:
             await hass.services.async_call(domain, service, {"title": title, "message": message, "data": extra}, blocking=True)
         except Exception as err:  # noqa: BLE001 - one phone failing shouldn't stop the others
-            _LOGGER.warning("BestNest alert: %s failed: %s", t, err)
+            _LOGGER.warning("Best Nest Camera alert: %s failed: %s", t, err)
 
 
 async def _ask(hass: HomeAssistant, ai: str, task: str, prompt: str, structure: dict, attach: list) -> dict | None:
@@ -345,7 +345,7 @@ async def _ask(hass: HomeAssistant, ai: str, task: str, prompt: str, structure: 
             {"task_name": task, "entity_id": ai, "instructions": prompt, "structure": structure, "attachments": attach},
             blocking=True, return_response=True)
     except Exception as err:  # noqa: BLE001 - the alert went out already; the AI is extra
-        _LOGGER.warning("BestNest %s failed: %s", task, err)
+        _LOGGER.warning("Best Nest Camera %s failed: %s", task, err)
         return None
     d = (resp or {}).get("data") if isinstance(resp, dict) else None
     return d if isinstance(d, dict) else None
@@ -376,7 +376,7 @@ def async_setup_tools(hass: HomeAssistant) -> None:
                                                          timeout=aiohttp.ClientTimeout(total=10)) as r:
                 await r.text()
         except (aiohttp.ClientError, TimeoutError) as err:
-            _LOGGER.warning("BestNest: the add-on didn't answer (%s)", err)
+            _LOGGER.warning("Best Nest Camera: the add-on didn't answer (%s)", err)
 
     async def look(call: ServiceCall) -> None:
         stream = await _stream_of(hass, call.data["camera"])
@@ -429,7 +429,7 @@ def async_setup_picture(hass: HomeAssistant) -> None:
         try:
             img = await async_get_image(hass, src)
         except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("BestNest alert picture: %s gave no picture (%s)", src, err)
+            _LOGGER.warning("Best Nest Camera alert picture: %s gave no picture (%s)", src, err)
             return
         await hass.async_add_executor_job(_write, os.path.join(slots, f"{slot}_event.jpg"), img.content)
 

@@ -1,4 +1,4 @@
-"""BestNest setup: one step (the add-on does the recording; this shows it). Options: an AI task (alert descriptions, timeline captions), your cars, alert views."""
+"""Best Nest Camera setup: one step (the add-on does the recording; this shows it). Options: an AI task (alert descriptions, timeline captions), your cars, alert views."""
 from __future__ import annotations
 
 from typing import Any
@@ -21,9 +21,9 @@ class BestNestFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
-            return self.async_create_entry(title="BestNest", data={})
+            return self.async_create_entry(title="Best Nest Camera", data={})
         return self.async_show_form(step_id="user",
-                                    description_placeholders={"repo": "https://github.com/papptronix/ha-best-nest"})
+                                    description_placeholders={"repo": "https://github.com/papptronix/ha-best-nest-camera"})
 
     @staticmethod
     @callback

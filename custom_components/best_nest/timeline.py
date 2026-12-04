@@ -1,4 +1,4 @@
-"""BestNest timeline: what the cameras (and doors) saw while you were away or asleep, newest first.
+"""Best Nest Camera timeline: what the cameras (and doors) saw while you were away or asleep, newest first.
 
 Entries come from three places:
 - Recordings (the add-on's `bestnest_update`: an event's thumbnail <HHMMSS>.<stream>.<kinds>.<zones>.<late>.<length>.
@@ -323,12 +323,12 @@ class Timeline:
         try:
             resp = await self.hass.services.async_call(
                 "ai_task", "generate_data",
-                {"task_name": "BestNest caption", "entity_id": self.ai_task,
+                {"task_name": "Best Nest Camera caption", "entity_id": self.ai_task,
                  "instructions": PROMPT.format(text=text, when=when, cars=self._cars()),
                  "attachments": [{"media_content_id": media, "media_content_type": mime}]},
                 blocking=True, return_response=True)
         except Exception as err:  # noqa: BLE001 - a caption is a nice-to-have
-            _LOGGER.debug("BestNest caption failed: %s", err)
+            _LOGGER.debug("Best Nest Camera caption failed: %s", err)
             return
         out = (resp or {}).get("data") if isinstance(resp, dict) else None
         if isinstance(out, str) and out.strip():

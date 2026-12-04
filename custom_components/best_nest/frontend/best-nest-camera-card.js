@@ -1,17 +1,17 @@
-// BestNest camera card (custom:best-nest-camera-card): a Nest camera live through BestNest's go2rtc.
+// Best Nest Camera camera card (custom:best-nest-camera-card): a Nest camera live through Best Nest Camera's go2rtc.
 //
 // Until the stream starts it shows the camera's last picture (camera.bestnest_<camera>_snapshot) with "Snapshot · 9:41 PM",
 // then "● LIVE". Grey or frozen frames are never shown as live: the picture falls back to the snapshot with a spinner, and
 // a stream frozen for 12 s reconnects. The card has the shape of the camera's picture from the start (no jump when video
 // arrives). It starts WebRTC alone and falls back to MSE only when WebRTC fails, retries after go2rtc errors, has a
-// history button (and a tap on the video) that opens the camera's BestNest history with the live picture carried over,
+// history button (and a tap on the video) that opens the camera's Best Nest Camera history with the live picture carried over,
 // and on an iPhone its full-screen button opens an in-page full screen with pinch zoom.
 // Underneath is the WebRTC Camera card (AlexxIT/WebRTC, HACS), which streams from go2rtc; without it the card shows Home
 // Assistant's own live view of the camera. The behaviour above relies on that card's internals (v3.6): an update of it
-// could break parts of it. Only BestNest's own cards (and the history page's) get it.
+// could break parts of it. Only Best Nest Camera's own cards (and the history page's) get it.
 //
 //   type: custom:best-nest-camera-card
-//   camera: front_yard          # the camera's BestNest name (its go2rtc stream)
+//   camera: front_yard          # the camera's Best Nest Camera name (its go2rtc stream)
 //   name: Front yard            # optional
 //   shape: 16 / 9               # optional: width / height; default: measured from the snapshot
 (() => {
@@ -25,7 +25,7 @@ window.bestNestCameraConfig = bestNestCameraConfig;   // for other cards that op
 
 class BestNestCameraCard extends HTMLElement {
   setConfig(c) {
-    if (!c || !/^[a-z0-9_]+$/.test(String(c.camera || ""))) throw new Error("camera: the BestNest camera, e.g. front_yard");
+    if (!c || !/^[a-z0-9_]+$/.test(String(c.camera || ""))) throw new Error("camera: the Best Nest Camera camera, e.g. front_yard");
     const same = this.c && this.c.camera === c.camera && this.c.name === c.name;
     this.c = { ...c };
     this._shape();
@@ -78,7 +78,7 @@ class BestNestCameraCard extends HTMLElement {
       try {
         const r = await this._hass.connection.sendMessagePromise({ type: "best_nest/config" });
         entity = (r.entities || {})[this.c.camera] || entity;
-      } catch (e) { /* older BestNest */ }
+      } catch (e) { /* older Best Nest Camera */ }
       this._inner = helpers.createCardElement({ type: "picture-entity", entity, camera_view: "live", name: this.c.name,
                                                 show_state: false, show_name: !!this.c.name });
     }
@@ -89,12 +89,12 @@ class BestNestCameraCard extends HTMLElement {
 if (!customElements.get("best-nest-camera-card")) customElements.define("best-nest-camera-card", BestNestCameraCard);
 window.customCards = window.customCards || [];
 if (!window.customCards.some((c) => c.type === "best-nest-camera-card")) {
-  window.customCards.push({ type: "best-nest-camera-card", name: "BestNest camera",
+  window.customCards.push({ type: "best-nest-camera-card", name: "Best Nest Camera camera",
     description: "A Nest camera live: its last picture until the stream starts, fast start, history, pinch zoom." });
 }
 })();
 
-// ---- the WebRTC Camera card's BestNest behaviour (only cards with __bestnest) ----
+// ---- the WebRTC Camera card's Best Nest Camera behaviour (only cards with __bestnest) ----
 (async () => {
   await customElements.whenDefined("webrtc-camera");
   const Card = customElements.get("webrtc-camera");
@@ -103,7 +103,7 @@ if (!window.customCards.some((c) => c.type === "best-nest-camera-card")) {
   P.__camZoom = true;
 
   // ---- History icon, on every device ----
-  const HISTORY_URL = "/best-nest";   // BestNest's history page (2026-12-03; was /camera-history/history)
+  const HISTORY_URL = "/best-nest";   // Best Nest Camera's history page (2026-12-03; was /camera-history/history)
   const goHistory = (stream, card) => {
     const z = document.getElementById("cam-zoom-layer");
     if (z && z.__shut) z.__shut();

@@ -1,4 +1,4 @@
-"""BestNest constants."""
+"""Best Nest Camera constants."""
 from typing import Final
 
 DOMAIN: Final = "best_nest"

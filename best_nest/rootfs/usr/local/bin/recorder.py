@@ -1,4 +1,4 @@
-"""BestNest recorder: records Nest camera events for the history.
+"""Best Nest Camera recorder: records Nest camera events for the history.
 
 Listens to Home Assistant's `nest_event` (the Google Nest integration fires one for every person, motion, sound and
 doorbell event) and, when the add-on's `record` rule allows it, runs history.sh for that camera: a short clip of the
@@ -26,7 +26,7 @@ KINDS = {"camera_person": "person", "camera_motion": "motion", "camera_sound": "
 STREET = re.compile(r"sidewalk|street|road", re.I)  # zones that say least: the most specific other zone wins
 REPEAT_S = 300  # the same Nest event (id + kind) seen again within this long is the same event
 ROOT = os.environ.get("BN_ROOT", "/media/bestnest")
-# For the BestNest integration and its card (they read these; the add-on writes them): which camera each stream is,
+# For the Best Nest Camera integration and its card (they read these; the add-on writes them): which camera each stream is,
 # and the Nest zone names behind the zone slugs in the file names.
 CAMERAS_FILE = os.path.join(ROOT, ".cameras.json")
 ZONES_FILE = os.path.join(ROOT, ".zones.json")

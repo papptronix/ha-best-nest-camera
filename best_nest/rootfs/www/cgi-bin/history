@@ -2,7 +2,7 @@
 . /tmp/bestnest.env 2>/dev/null
 # GET /cgi-bin/history?s=<stream>&t=<event epoch>&k=<kind>&z=<zone slug>&id=<event id>[&nest=<url-encoded HA path of the
 #     Nest event media>][&mode=nest][&keep=<days>]: starts history.sh in the background and returns at once (Home
-#     Assistant's downloader gives up on slow responses). For manual runs; BestNest's recorder calls history.sh itself.
+#     Assistant's downloader gives up on slow responses). For manual runs; Best Nest Camera's recorder calls history.sh itself.
 # GET /cgi-bin/history?mode=previews (or repreviews): the moving thumbnails missing from the saved clips (all again).
 printf 'Content-Type: text/plain\r\n\r\n'
 q() { echo "$QUERY_STRING" | tr '&' '\n' | sed -n "s/^$1=//p" | head -1; }

@@ -1,4 +1,4 @@
-"""BestNest: the history of your Nest cameras' events, recorded by the BestNest add-on.
+"""Best Nest Camera: the history of your Nest cameras' events, recorded by the Best Nest Camera add-on.
 
 The add-on records each event's clip into the media folder (local/bestnest) and writes which camera each stream is
 (.cameras.json), Nest's zone names (.zones.json) and its settings (.settings.json). This integration shows them:
@@ -61,11 +61,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if tl:
                 tl.mark_seen()
         hass.services.async_register(DOMAIN, "mark_seen", mark_seen)
-    # The alert rules (options "rules" + "security"; none = no alerts of BestNest's own)
+    # The alert rules (options "rules" + "security"; none = no alerts of Best Nest Camera's own)
     try:
         rules, settings = validate(entry.options.get(CONF_RULES), entry.options.get(CONF_SECURITY))
     except vol.Invalid as err:
-        _LOGGER.error("BestNest alert rules are not valid, none are used: %s", err)
+        _LOGGER.error("Best Nest Camera alert rules are not valid, none are used: %s", err)
         rules, settings = validate([], {})
     security = Security(hass, rules, settings, lambda: hass.data[DOMAIN].get("devices", {}))
     await security.async_load()
@@ -82,7 +82,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.async_on_unload(watches.unload)
     await panel_custom.async_register_panel(
         hass, webcomponent_name="best-nest-panel", frontend_url_path=PANEL_URL, module_url=url,
-        sidebar_title="BestNest", sidebar_icon="mdi:cctv", require_admin=False, config={})
+        sidebar_title="Best Nest Camera", sidebar_icon="mdi:cctv", require_admin=False, config={})
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 

@@ -1,6 +1,6 @@
 #!/bin/sh
 # history.sh <stream> <event epoch> <kind> <zone slug> <event id> <nest media path|-> <mode> <keep days>
-# BestNest's recorder (recorder.py) runs this for each Nest camera event it should record: a clip of the event, kept
+# Best Nest Camera's recorder (recorder.py) runs this for each Nest camera event it should record: a clip of the event, kept
 # <keep days> days. Nothing streams in between events: an event starts a recording of its camera (go2rtc), which runs
 # until 12 s after that camera's last event (20 s at least, 90 s at most). Events that arrive meanwhile join it, like one
 # Nest event session. The recording can only start once the event reaches Home Assistant (Nest events arrive ~3 s after

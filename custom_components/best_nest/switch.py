@@ -1,4 +1,4 @@
-"""BestNest switches: Alerts disarmed, Vacation mode, AI descriptions, AI false-alarm check (the alert rules read them)."""
+"""Best Nest Camera switches: Alerts disarmed, Vacation mode, AI descriptions, AI false-alarm check (the alert rules read them)."""
 from __future__ import annotations
 
 from typing import Any
@@ -30,7 +30,7 @@ class RuleSwitch(SwitchEntity, RestoreEntity):
     def __init__(self, hass: HomeAssistant, key: str) -> None:
         self.key = key
         suffix, name, self._on_icon, self._off_icon, self._default = SWITCHES[key]
-        self._attr_name = f"BestNest {name}"
+        self._attr_name = f"Best Nest Camera {name}"
         self._attr_unique_id = f"{DOMAIN}_{suffix}"
         self.entity_id = f"switch.bestnest_{suffix}"
 

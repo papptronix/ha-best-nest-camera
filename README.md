@@ -1,11 +1,11 @@
-# BestNest
+# Best Nest Camera
 
 **Your Nest cameras, but best.** Local event history, a Nest-app-style timeline, smart alerts that play live, and
 streams that keep working, all inside Home Assistant.
 
-<p align="center"><img src="docs/screens.png" alt="BestNest on a phone: the event history, an alert playing its recording with a box following the person, and the camera timeline" width="800"></p>
+<p align="center"><img src="docs/screens.png" alt="Best Nest Camera on a phone: the event history, an alert playing its recording with a box following the person, and the camera timeline" width="800"></p>
 
-## Why BestNest
+## Why Best Nest Camera
 
 - 🎬 **Every event, recorded at home.** Person, motion, sound, doorbell ring: each one becomes a short clip on your Home Assistant. No subscription needed for the history.
 - 🖼️ **A history like the Nest app.** Day picker, filters by camera, type and zone, and moving thumbnails that zoom in on what moved.
@@ -22,12 +22,12 @@ streams that keep working, all inside Home Assistant.
 
 ## How it works
 
-BestNest has two parts that work together:
+Best Nest Camera has two parts that work together:
 
 - **The add-on** runs the cameras. It streams them through a patched [go2rtc](https://github.com/AlexxIT/go2rtc),
   and whenever a Nest camera reports an event it records that camera for 20-90 seconds. Events close together share
   one clip, like a Nest event session. Each clip gets a thumbnail, a moving preview and a track of where things moved.
-- **The integration** shows it all: a **BestNest** page in the sidebar, cards for your dashboards, alert actions,
+- **The integration** shows it all: a **Best Nest Camera** page in the sidebar, cards for your dashboards, alert actions,
   sensors and a picture of each camera.
 
 No camera streams between events, so it doesn't use your internet or Google's stream limits all the time.
@@ -41,12 +41,12 @@ No camera streams between events, so it doesn't use your internet or Google's st
 ## Install (about 5 minutes)
 
 1. **Add the add-on.** Settings → Add-ons → Add-on store → ⋮ → Repositories, add
-   `https://github.com/papptronix/ha-best-nest`, then install **BestNest** and start it.
+   `https://github.com/papptronix/ha-best-nest-camera`, then install **Best Nest Camera** and start it.
    It finds your Nest cameras by itself.
-2. **Add the integration.** In HACS (Settings → Marketplace), add `https://github.com/papptronix/ha-best-nest`
-   as a custom repository (Integration), download **BestNest** and restart Home Assistant.
-   Then Settings → Devices & services → Add integration → **BestNest**.
-3. **Done.** Open **BestNest** in the sidebar. Clips appear as your cameras see things.
+2. **Add the integration.** In HACS (Settings → Marketplace), add `https://github.com/papptronix/ha-best-nest-camera`
+   as a custom repository (Integration), download **Best Nest Camera** and restart Home Assistant.
+   Then Settings → Devices & services → Add integration → **Best Nest Camera**.
+3. **Done.** Open **Best Nest Camera** in the sidebar. Clips appear as your cameras see things.
 
 ---
 
@@ -54,7 +54,7 @@ No camera streams between events, so it doesn't use your internet or Google's st
 
 ### The history page
 
-The **BestNest** page in the sidebar is your event history: the newest clip on top, a list of events below
+The **Best Nest Camera** page in the sidebar is your event history: the newest clip on top, a list of events below
 ("Person · Front door", "3:06 PM · 17 sec"). Tap one to play it with the yellow box. Pick a day, or filter by
 camera, by type (people, doorbell, motion and sound, doors) or by zone, so passers-by on the street can be hidden.
 Pick a camera to watch it live until you tap an event.
@@ -74,7 +74,7 @@ type: custom:best-nest-timeline-card
 max: 6
 ```
 
-With an AI task chosen in BestNest's options, person and doorbell events get a one-line caption.
+With an AI task chosen in Best Nest Camera's options, person and doorbell events get a one-line caption.
 
 ### Alerts
 
@@ -101,8 +101,8 @@ at the recording's busiest moment; if that shows nobody either, the alert become
 
 ### Alert rules
 
-BestNest can decide the alerts itself: which camera alerts when, how loudly, and with which buttons. Start from a
-ready-made set (Settings → Devices & services → BestNest → Configure → **Start the alert rules from**), pick which
+Best Nest Camera can decide the alerts itself: which camera alerts when, how loudly, and with which buttons. Start from a
+ready-made set (Settings → Devices & services → Best Nest Camera → Configure → **Start the alert rules from**), pick which
 cameras watch the front, the yard and the inside, and your door and motion sensors:
 
 | Starting point | What you get |
@@ -116,7 +116,7 @@ anything afterwards. A rule:
 
 ```yaml
 - id: yard_away
-  cameras: [backyard, side_yard]      # BestNest's camera names
+  cameras: [backyard, side_yard]      # Best Nest Camera's camera names
   zones: {side_yard: [Side]}          # optional: only these Nest zones count
   events: [person]                    # person, motion, sound, ring
   entities: []                        # or sensors: binary sensors turning on, event entities
@@ -144,7 +144,7 @@ lights or sirens, even when the notification itself was held back.
 
 ```yaml
 type: custom:best-nest-camera-card
-camera: front_yard        # BestNest's name for the camera
+camera: front_yard        # Best Nest Camera's name for the camera
 name: Front yard          # optional
 ```
 
@@ -208,8 +208,8 @@ someone gets home. Actions: `best_nest.mark_seen`.
 |---|---|---|
 | `record` | `away` | `away`: only while nobody's home (`zone.home` is 0). `always`, or `never` |
 | `keep_days` | 14 | Days of clips to keep (the oldest go first if the disk gets under 3 GB free) |
-| `go2rtc` | `auto` | `auto`: use a go2rtc that's already running (the go2rtc add-on, Frigate's), else start BestNest's own. Or `built_in` / `external` |
-| `go2rtc_config` | empty | Empty: BestNest writes go2rtc's config from your Google Nest integration. Or the path of your own config |
+| `go2rtc` | `auto` | `auto`: use a go2rtc that's already running (the go2rtc add-on, Frigate's), else start Best Nest Camera's own. Or `built_in` / `external` |
+| `go2rtc_config` | empty | Empty: Best Nest Camera writes go2rtc's config from your Google Nest integration. Or the path of your own config |
 | `cameras` | empty | Only if a camera isn't matched by name: `{device: <Nest device name>, stream: <go2rtc stream>}` |
 | `mask_cameras` | empty | Outdoor cameras whose always-moving spots (a tree in the wind) are learned and ignored |
 | `door_triggers` | empty | Also record when a door opens or a lock unlocks: `{entity, stream, name, kind: open or unlock}` |
