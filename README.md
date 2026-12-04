@@ -1,5 +1,14 @@
 # Best Nest Camera
 
+[![Release](https://img.shields.io/github/v/release/papptronix/ha-best-nest-camera?color=c8922a&label=release)](https://github.com/papptronix/ha-best-nest-camera/releases/latest)
+[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.1%2B-41BDF5?logo=homeassistant&logoColor=white)](https://www.home-assistant.io/)
+[![HACS](https://img.shields.io/badge/HACS-Custom-41BDF5?logo=homeassistantcommunitystore&logoColor=white)](https://hacs.xyz/)
+[![License: MIT](https://img.shields.io/github/license/papptronix/ha-best-nest-camera?color=c8922a)](LICENSE)
+
+[![hassfest](https://github.com/papptronix/ha-best-nest-camera/actions/workflows/hassfest.yml/badge.svg)](https://github.com/papptronix/ha-best-nest-camera/actions/workflows/hassfest.yml)
+[![HACS validation](https://github.com/papptronix/ha-best-nest-camera/actions/workflows/hacs.yml/badge.svg)](https://github.com/papptronix/ha-best-nest-camera/actions/workflows/hacs.yml)
+[![Add-on lint](https://github.com/papptronix/ha-best-nest-camera/actions/workflows/addon.yml/badge.svg)](https://github.com/papptronix/ha-best-nest-camera/actions/workflows/addon.yml)
+
 **Your Nest cameras. The best integration.** Local event history, a Nest-app-style timeline, smart alerts that play live, and
 streams that keep working, all inside Home Assistant.
 
