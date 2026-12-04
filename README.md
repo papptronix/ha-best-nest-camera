@@ -63,7 +63,7 @@ No camera streams between events, so it doesn't use your internet or Google's st
    <!-- When the hacs/default PR is merged, replace the grey badge above with:
    [![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=papptronix&repository=ha-best-nest-camera&category=integration)
    or search for **Best Nest Camera** in HACS (Settings → Marketplace in Home Assistant 2026.11 and later). -->
-   The one-click HACS link turns on once Best Nest Camera is in the HACS list (under review). Until then, in HACS
+   The one-click HACS link turns on once Best Nest Camera is in the HACS list ([under review](https://github.com/hacs/default/pull/15605)). Until then, in HACS
    (Settings → Marketplace in Home Assistant 2026.11 and later) add `https://github.com/papptronix/ha-best-nest-camera`
    as a custom repository (Integration). Download **Best Nest Camera**, then restart Home Assistant.
 3. **Add it.** [![Add integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=best_nest)
