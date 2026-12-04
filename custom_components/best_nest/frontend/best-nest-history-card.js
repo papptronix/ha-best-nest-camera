@@ -25,6 +25,26 @@ const GROUP_LABEL = { person: "People", ring: "Doorbell", door: "Doors", other: 
 const signed = new Map();   // media path -> {path, exp}; kept for the app session, so pictures come from the browser cache
 const dayCache = new Map(); // "<root>/<day>" -> items
 
+// The WebRTC Camera card (a dashboard resource, from HACS) loaded on pages that aren't dashboards. Resolves either way,
+// within 6 s; once per app session.
+let rtcLoad = null;
+const loadWebrtcCard = (hass) => rtcLoad || (rtcLoad = (async () => {
+  if (customElements.get("webrtc-camera")) return true;
+  try {
+    const res = await hass.callWS({ type: "lovelace/resources" });
+    const r = (res || []).find((x) => /webrtc-camera\.js/.test(x.url || ""));
+    if (!r) return false;
+    const url = new URL(r.url, location.origin).href;
+    if (r.type === "js") {
+      await new Promise((ok) => { const el = document.createElement("script"); el.src = url; el.onload = el.onerror = ok; document.head.appendChild(el); });
+    } else {
+      await import(url);
+    }
+    await Promise.race([customElements.whenDefined("webrtc-camera"), new Promise((ok) => setTimeout(ok, 6000))]);
+  } catch (e) { /* no resources (YAML dashboards) or not loadable: Home Assistant's own player */ }
+  return !!customElements.get("webrtc-camera");
+})());
+
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const words = (slug) => slug.replace(/-/g, " ");
 const dur = (s) => (s >= 60 ? `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} sec` : ""}` : `${s} sec`);
@@ -541,7 +561,7 @@ class BestNestHistoryCard extends HTMLElement {
       this._hideLive();
       if (vis[0]) { if (vis[0].base !== this._sel) this._cue(vis[0]); } else this._stop();
     }
-    this.$livebtn.hidden = !(this._cam && !this._liveEl && this._canLive(this._cam));
+    this.$livebtn.hidden = !(this._cam && !this._liveEl && !this._rtcWait && this._canLive(this._cam));
     this._renderList(vis);
   }
 
@@ -713,12 +733,20 @@ class BestNestHistoryCard extends HTMLElement {
 
   _showLive(s) {
     if (!this._canLive(s)) return false;
+    // The sidebar page isn't a dashboard, so Home Assistant doesn't load the dashboards' resources there: load the
+    // WebRTC Camera card from them first (once), so live looks like the camera cards ("● LIVE", controls).
+    if (!customElements.get("webrtc-camera") && this._hass && !this._rtcTried) {
+      this._rtcTried = true; this._rtcWait = true;
+      loadWebrtcCard(this._hass).then(() => { this._rtcWait = false; if (this.$list) this._render(); });
+      return true;
+    }
     const rtc = !!customElements.get("webrtc-camera");
     if (!rtc && !this._helpers) {
       window.loadCardHelpers().then((h) => { this._helpers = h; if (this._cam === s) this._showLive(s); });
       return true;
     }
-    if (this._liveEl && this._liveS === s) return true;
+    // (Home Assistant's own player gives way to the WebRTC card once that has loaded)
+    if (this._liveEl && this._liveS === s && !(rtc && this._liveEl.classList.contains("bnlive"))) return true;
     this._hideLive();
     // The card that was already playing this camera (a camera card elsewhere on the page can hand itself over:
     // window.__camHandoff; or the same one again after "Back to live"): moved here as it is, so the picture carries on
