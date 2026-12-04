@@ -240,8 +240,6 @@ class BestNestHistoryCard extends HTMLElement {
               border-radius: 50%; border: 0; background: rgba(255,255,255,.22); color: #fff; cursor: pointer; display: flex;
               align-items: center; justify-content: center; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
       .play svg { width: 34px; height: 34px; fill: currentColor; }
-      .cap { color: var(--secondary-text-color); font-size: 12px; padding: 6px 6px 0; }
-      .cap:empty { display: none; }
 
       .bar { position: relative; display: flex; align-items: center; gap: 10px; padding: 12px 12px 8px; flex: 0 0 auto; }
       .sp { flex: 1; }
@@ -302,7 +300,6 @@ class BestNestHistoryCard extends HTMLElement {
           <div class="pill" id="pill"></div>
           <button class="livebtn" id="livebtn" aria-label="Back to the live picture" hidden>Back to live</button>
         </div>
-        <div class="cap" id="cap"></div>
       </div>
       <div class="bar">
         <button class="round" id="back" aria-label="Back" hidden><ha-icon icon="mdi:arrow-left"></ha-icon></button>
@@ -321,7 +318,7 @@ class BestNestHistoryCard extends HTMLElement {
     </div>`;
     const $ = (id) => r.getElementById(id);
     Object.assign(this, { $player: $("player"), $frame: $("frame"), $video: $("video"), $box: $("mbox"), $still: $("still"), $play: $("play"),
-      $pill: $("pill"), $cap: $("cap"), $daybtn: $("daybtn"), $daylabel: $("daylabel"), $menu: $("daymenu"), $filt: $("filt"),
+      $pill: $("pill"), $daybtn: $("daybtn"), $daylabel: $("daylabel"), $menu: $("daymenu"), $filt: $("filt"),
       $filters: $("filters"), $cams: $("cams"), $kinds: $("kinds"), $zones: $("zones"), $list: $("list"),
       $back: $("back"), $livebtn: $("livebtn") });
     this.$back.hidden = !this._fromNav;
@@ -630,14 +627,6 @@ class BestNestHistoryCard extends HTMLElement {
     this.$pill.textContent = `${timeOf(i.t)} · ${this._camName(i.s)}`;
     this.$play.hidden = !(i.mp4 || i.nest);
     if (this.$livebtn) this.$livebtn.hidden = !(this._cam && this._canLive(this._cam));
-    const notes = [];
-    if (i.zones.length) notes.push(i.zones.map((z) => this._zoneName(z)).join(", "));
-    if (i.nest && i.mp4) notes.push(`Nest's clip of the moment, then the recording (began ${i.late} s after it)`);
-    else if (i.mp4 && i.late >= 2) notes.push(`Recording began ${i.late} s after the event`);
-    if (!i.mp4 && !i.nest) notes.push("No video: the camera didn't stream");
-    else if (i.missed) notes.push(i.kinds.includes("person") || i.kinds.includes("ring")
-      ? "Gone before the recording began; the Nest app has the moment" : "Nothing was moving by then");
-    this.$cap.textContent = notes.join(" · ");
     this.$still.classList.remove("ok");
     this.$still.removeAttribute("src");
     this.$still.hidden = false;
@@ -763,7 +752,6 @@ class BestNestHistoryCard extends HTMLElement {
     this.$player.hidden = false;
     this.$frame.classList.toggle("portrait", /doorbell/.test(s));
     this.$pill.textContent = "";
-    this.$cap.textContent = `${this._camName(s)} live · tap an event below to watch it`;
     let el;
     if (ho && ho.card) {
       window.__camHandoff = null;
