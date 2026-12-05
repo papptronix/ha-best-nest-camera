@@ -239,7 +239,7 @@ class BestNestHistoryCard extends HTMLElement {
       /* one line, cut short with "…" (narrow portrait doorbell frames), clear of "Back to live" */
       .pill { box-sizing: border-box; max-width: calc(100% - 24px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .frame:has(.livebtn:not([hidden])) .pill { max-width: calc(100% - 150px); }
-      .frame webrtc-camera { position: absolute; inset: 0; display: block; }
+      .frame webrtc-camera, .frame .bncard { position: absolute; inset: 0; display: block; }
       .frame .bnlive { position: absolute; inset: 0; display: block; overflow: hidden; }
       .livebtn { position: absolute; right: 12px; top: 12px; z-index: 3; border: 0; font-size: 13px; font-weight: 600; color: #fff;
                  background: rgba(0,0,0,.45); border-radius: 14px; padding: 5px 12px; cursor: pointer; -webkit-backdrop-filter: blur(8px);
@@ -826,6 +826,12 @@ class BestNestHistoryCard extends HTMLElement {
       el.__adopted = true;   // its tap no longer opens history; its history icon hidden while here
       const ic = el.querySelector && el.querySelector(".controls .history");
       if (ic) ic.style.display = "none";
+    } else if (customElements.get("best-nest-camera-card")) {
+      // The camera card itself (the one every dashboard uses): the same picture, name and ● LIVE pill, controls and
+      // pinch zoom everywhere. No history icon here: this is the history.
+      el = document.createElement("best-nest-camera-card");
+      el.classList.add("bncard");
+      el.setConfig({ camera: s, name: this._camName(s), history: false });
     } else if (!rtc) {
       el = this._helpers.createCardElement({ type: "picture-entity", entity: this.c.entities[s], camera_view: "live",
                                              show_name: false, show_state: false, tap_action: { action: "none" } });
