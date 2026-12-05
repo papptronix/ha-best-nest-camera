@@ -40,12 +40,28 @@ motion_graph() {
 
 # motion_track <clip> [<start s> <length s>]: where it moved, 4 samples a second (see above), 360 high:
 # "<t> x1 y1 x2 y2" per sample (the change from t - 0.25 to t), or "<t> -" when nothing moved then.
+# flat_samples <clip> <fps> [<start s> <length s>]: the samples (round(t x fps)) whose frame has almost no detail: a
+# broken stretch of the stream (data lost, the picture decays to flat grey for a few seconds) or a black frame. Their
+# changes, and the change back out of them, aren't movement. (A grey stretch had a 10-90 % brightness spread of 0-7,
+# the clip's good frames 60-82.)
+flat_samples() {
+  _fs=""; [ -n "$3" ] && _fs="-ss $3 -t $4"
+  ffmpeg -hide_banner $_fs -i "$1" -vf "fps=$2,scale=-2:180,signalstats,metadata=print:file=-" -f null - 2>/dev/null \
+  | awk -v r="$2" '/pts_time:/ { for (i = 1; i <= NF; i++) if ($i ~ /^pts_time:/) { split($i, a, ":"); t = a[2] } }
+       /YLOW=/ { split($0, b, "="); lo = b[2] }
+       /YHIGH=/ { split($0, c, "="); if (c[2] - lo < 15) printf "%d ", int(t * r + 0.5) }'
+}
+
 motion_track() {
   _seek=""; [ -n "$2" ] && _seek="-ss $2 -t $3"   # numbers only: split on purpose
+  _flat=$(flat_samples "$1" 4 $2 $3)
   ffmpeg -hide_banner $_seek -i "$1" $(motion_inputs) \
     -filter_complex "$(motion_graph "$1" 4 360),cropdetect=limit=3:round=2:reset=1:skip=0" -f null - 2>&1 \
-  | awk '/cropdetect/ && / x1:/ { for (i = 1; i <= NF; i++) { split($i, a, ":"); v[a[1]] = a[2] }
-           if (v["x2"] + 0 > v["x1"] + 0 && v["y2"] + 0 > v["y1"] + 0) print v["t"], v["x1"], v["y1"], v["x2"], v["y2"]
+  | awk -v flat="$_flat" 'BEGIN { n = split(flat, F, " "); for (i = 1; i <= n; i++) bad[F[i]] = 1 }
+         /cropdetect/ && / x1:/ { for (i = 1; i <= NF; i++) { split($i, a, ":"); v[a[1]] = a[2] }
+           k = int(v["t"] * 4 + 0.5)
+           if ((k in bad) || ((k - 1) in bad)) print v["t"], "-"   # a broken frame, or the change back from one
+           else if (v["x2"] + 0 > v["x1"] + 0 && v["y2"] + 0 > v["y1"] + 0) print v["t"], v["x1"], v["y1"], v["x2"], v["y2"]
            else print v["t"], "-" }'
 }
 

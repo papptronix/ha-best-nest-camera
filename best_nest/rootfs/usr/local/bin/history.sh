@@ -180,10 +180,14 @@ if [ -s "$raw" ] && nice -n 10 ffmpeg -hide_banner -loglevel error -y -i "$raw" 
   # start-up frames) and frames where over half the picture changed at once (a resolution step, night vision switching)
   # don't count. The thumbnail is the frame with the most movement.
   MOTION_MASK=$(mask_for "$s")
+  # Nor do broken (flat grey) frames or the change back from them (follow.sh's flat_samples).
+  flat=$(flat_samples "$out" 2)
   best=$(ffmpeg -hide_banner -i "$out" $(motion_inputs) -filter_complex "$(motion_graph "$out" 2 180),signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-" \
            -f null - 2>/dev/null \
-         | awk '/^frame:/ { for (i = 1; i <= NF; i++) if ($i ~ /^pts_time:/) { split($i, a, ":"); pt = a[2] } }
-                /YAVG=/ { split($0, b, "="); v = b[2] + 0; if (pt >= 1.5 && v < 128 && v > m) { m = v; at = pt } }
+         | awk -v flat="$flat" 'BEGIN { n = split(flat, F, " "); for (i = 1; i <= n; i++) bad[F[i]] = 1 }
+                /^frame:/ { for (i = 1; i <= NF; i++) if ($i ~ /^pts_time:/) { split($i, a, ":"); pt = a[2] } }
+                /YAVG=/ { split($0, b, "="); v = b[2] + 0; k = int(pt * 2 + 0.5)
+                          if (pt >= 1.5 && v < 128 && v > m && !(k in bad) && !((k - 1) in bad)) { m = v; at = pt } }
                 END { printf "%s %.2f", (at == "" ? "" : at), m + 0 }')
   at=${best% *}; peak=${best#* }
   moving=$(awk -v p="$peak" 'BEGIN { print (p > 0.8) ? "m1" : "m0" }')
