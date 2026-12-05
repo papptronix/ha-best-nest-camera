@@ -54,6 +54,28 @@ def _clock(t: float | None = None) -> str:
     return dt_util.as_local(dt_util.utc_from_timestamp(t or time.time())).strftime("%I:%M %p").lstrip("0")
 
 
+def _when(t: float | None) -> tuple[str, str]:
+    """(day, clock): day is "" for today, else "yesterday", a weekday (this week) or "Dec 3" (older)."""
+    when = dt_util.as_local(dt_util.utc_from_timestamp(t or time.time()))
+    days = (dt_util.now().date() - when.date()).days
+    clock = when.strftime("%I:%M %p").lstrip("0")
+    day = "" if days <= 0 else "yesterday" if days == 1 else when.strftime("%A") if days < 7 else \
+        f"{when.strftime('%b')} {when.day}"
+    return day, clock
+
+
+def _day(t: float | None) -> str:
+    """When, with the day unless it was today: "12:19 PM", "yesterday 12:19 PM", "Thursday 12:19 PM", "Dec 3, 12:19 PM"."""
+    day, clock = _when(t)
+    return clock if not day else f"{day}, {clock}" if day[0].isdigit() or " " in day else f"{day} {clock}"
+
+
+def _at(t: float | None) -> str:
+    """The same as a phrase: "at 12:19 PM", "yesterday at 12:19 PM", "on Thursday at 12:19 PM", "on Dec 3 at 12:19 PM"."""
+    day, clock = _when(t)
+    return f"at {clock}" if not day else f"yesterday at {clock}" if day == "yesterday" else f"on {day} at {clock}"
+
+
 class Watches:
     def __init__(self, hass: HomeAssistant, entry, settings: dict) -> None:
         self.hass = hass
@@ -230,7 +252,7 @@ class Watches:
         if not porch:
             return
         w = str(porch.get("what") or "").strip()
-        since = _clock(self.package.get("seen_at"))
+        seen = self.package.get("seen_at")
         if str(porch.get("package")).lower() != "true":
             # The door opened since the package was seen (or is open): someone at home took it in.
             door = self.hass.states.get(self.pkg.get("door") or "")
@@ -239,11 +261,11 @@ class Watches:
             self._changed()
             if why == "person" and not taken_in:
                 await self._note(self.pkg, "\U0001F4E6 Package picked up",
-                                 f"The package left at the front door at {since} is gone; someone was at the door at {_clock()}.",
+                                 f"The package left at the front door {_at(seen)} is gone; someone was at the door at {_clock()}.",
                                  self._snapshot_cam(self.pkg["camera"]) or "", "passive", "package_watch")
         elif why == "dusk":
             await self._note(self.pkg, "\U0001F4E6 Package still at the front door",
-                             f"{(w[:1].upper() + w[1:]) if w else 'A package'}, there since {since}.",
+                             f"{(w[:1].upper() + w[1:]) if w else 'A package'}, there since {_day(seen)}.",
                              "camera.bestnest_package_look", "active", "package_watch")
 
     # ---- garage left open ----
