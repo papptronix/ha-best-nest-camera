@@ -129,7 +129,7 @@ cameras watch the front, the yard and the inside, and your door and motion senso
 | Starting point | What you get |
 |---|---|
 | Away alerts | While nobody's home: yard and inside **critical**, the front time-sensitive (deliveries, gardeners), doors opened |
-| Away + overnight | + at night while you're home: yard critical (held back if a door was just used: probably one of you), the front time-sensitive with **Snooze 1/3 hours** |
+| Away + overnight | + at night while you're home: yard critical (held back if a door was just used: probably one of you), the front time-sensitive with **Snooze 5 min / 15 min / 1 hour / 3 hours** |
 | Everything | + yard alerts in the evening, and **someone walking around the house** (a person on two sides within 3 minutes) |
 
 These are the author's own house rules, made generic. They're written into the options as YAML, so you can change
@@ -147,9 +147,13 @@ anything afterwards. A rule:
   quiet_when: "{{ ... }}"             # held back (e.g. a door was just used)
   soften_when: "{{ ... }}"            # critical becomes time-sensitive
   message: "{{ camera_name }} · Nobody's home"
-  buttons: [reset]                    # reset, its_me, snooze (15 min); snooze_hours: [1, 3] for this rule
+  buttons: [reset, snooze]            # reset; its_me (all alerts, 15 min); snooze: this rule 5 min / 15 min / 1 hour
+  snooze_for: [5, 15, 60]             # optional: the snooze button's choices, in minutes (snooze_hours: [3] adds hours)
   cooldown: 5                         # minutes
 ```
+
+Every alert from a rule with `snooze` has **Snooze 5 min / 15 min / 1 hour** buttons: they mute that rule only (a
+doorbell ring still comes through), not your other alerts. **It's me** mutes all of them for 15 minutes.
 
 Templates can use `camera`, `camera_name`, `event`, `zone`, `event_title`, `entity_id`, `entity_name`, and `away`,
 `home`, `night`, `vacation`, `snoozed`. The settings say who's home (`presence`, default `zone.home`; `guest`), what
@@ -212,8 +216,6 @@ garage: {camera: garage, door: binary_sensor.garage_door, notify: [notify.mobile
 - **Package at the door**: someone at the door who looks like a courier → a look at the porch 90 seconds later; a
   package there turns on `binary_sensor.bestnest_package_at_the_door` and sends a quiet note with the picture. It notices
   when it's picked up (and tells you if nobody opened the door), and reminds you after dark if it's still there.
-  Its notes have **Remind me in 15 min / 1 hour**: it looks at the porch again then and reminds you only if the
-  package is still there (otherwise it says it's gone).
 - **Garage left open**: someone leaves while the garage door is open and it's still open 2 minutes later → a note
   written by the AI from a look inside: who left, when, and which of your cars are still there.
 

@@ -11,7 +11,8 @@ Modes (option `security`):
 - home: the opposite; night: the `night` template (default: the sun is down); vacation: away + Vacation mode on
 Switches: Alerts disarmed (everything off; re-armed when someone arrives or the last person leaves, and at `rearm_at`),
 Vacation mode, AI descriptions, AI false-alarm check. Buttons: Snooze 15 min ("It's me"), Reset away alert (disarms
-and fires `bestnest_reset`). Notification buttons: reset, its_me, snooze (15 min) and per-rule "Snooze N hours".
+and fires `bestnest_reset`). Notification buttons: reset, its_me (all alerts 15 min), snooze (this rule: 5 min,
+15 min, 1 hour, or the rule's `snooze_for`) and per-rule "Snooze N hours" (`snooze_hours`).
 
 Events are deduplicated by Nest's event id, so a quick copy of an event (e.g. from a doorbell's event entity) and
 Nest's later original alert once.
@@ -44,8 +45,16 @@ KINDS = {"camera_person": "person", "camera_motion": "motion", "camera_sound": "
 TITLES = {"person": "Person seen", "motion": "Motion", "sound": "Sound", "ring": "Doorbell rang"}
 LEVELS = ("critical", "time-sensitive", "active", "passive")
 ACTION_RESET, ACTION_ITS_ME, ACTION_SNOOZE = "BESTNEST_RESET", "BESTNEST_ITS_ME", "BESTNEST_SNOOZE"
-SNOOZE_RULE = re.compile(r"^BESTNEST_SNOOZE_([a-z0-9_]+)_(\d+)H$")
+SNOOZE_RULE = re.compile(r"^BESTNEST_SNOOZE_([a-z0-9_]+)_(\d+)([HM])$")   # this rule, N hours / minutes
 SNOOZE_MINUTES = 15
+
+
+def _dur(minutes: int) -> str:
+    """5 -> "5 min", 60 -> "1 hour", 90 -> "90 min", 180 -> "3 hours"."""
+    if minutes % 60:
+        return f"{minutes} min"
+    h = minutes // 60
+    return f"{h} hour{'s' if h > 1 else ''}"
 SEEN_KEEP = 600  # seconds a Nest event id is remembered (the late original can be ~1 min behind its quick copy)
 SENSOR_NAME = re.compile(r"(?i)\s*motion( sensor)?( motion)?$")
 
@@ -64,6 +73,8 @@ RULE = vol.Schema({
     vol.Optional("quiet_when"): cv.string,      # template: not sent (the event still fires)
     vol.Optional("snooze", default=True): cv.boolean,   # "Snooze 15 min" / "It's me" hold it back
     vol.Optional("snooze_hours", default=[]): vol.All(cv.ensure_list, [vol.All(vol.Coerce(int), vol.Range(min=1, max=24))]),
+    # the "snooze" button's choices, in minutes: each mutes this rule that long
+    vol.Optional("snooze_for", default=[5, 15, 60]): vol.All(cv.ensure_list, [vol.All(vol.Coerce(int), vol.Range(min=1, max=1440))]),
     vol.Optional("always", default=[]): vol.All(cv.ensure_list, [vol.In(list(TITLES))]),  # kinds that ignore snooze/quiet/cooldown
     vol.Optional("title", default="{{ event_title }}"): cv.string,
     vol.Optional("message", default="{{ camera_name }}"): cv.string,
@@ -317,7 +328,7 @@ class Security:
         elif action == ACTION_RESET:
             self.hass.async_create_task(self.reset())
         elif m := SNOOZE_RULE.match(action):
-            self.snooze(int(m.group(2)) * 60, m.group(1))
+            self.snooze(int(m.group(2)) * (60 if m.group(3) == "H" else 1), m.group(1))
 
     async def reset(self) -> None:
         """Reset away alert: alerts disarmed until someone arrives or leaves (or rearm_at), and `bestnest_reset`."""
@@ -389,12 +400,18 @@ class Security:
         buttons = rule["buttons"]
         if isinstance(buttons, str):
             buttons = self._render(buttons, v) or []
-        actions = [{"reset": {"action": ACTION_RESET, "title": "Reset away alert", "destructive": True},
-                    "its_me": {"action": ACTION_ITS_ME, "title": "It's me (15 min)"},
-                    "snooze": {"action": ACTION_SNOOZE, "title": "Snooze 15 min"}}[b]
-                   for b in (buttons if isinstance(buttons, list) else []) if b in ("reset", "its_me", "snooze")]
-        actions += [{"action": f"BESTNEST_SNOOZE_{rule['id']}_{h}H", "title": f"Snooze {h} hour{'s' if h > 1 else ''}"}
-                    for h in rule["snooze_hours"]]
+        actions: list[dict[str, Any]] = []
+        for b in buttons if isinstance(buttons, list) else []:
+            if b == "reset":
+                actions.append({"action": ACTION_RESET, "title": "Reset away alert", "destructive": True})
+            elif b == "its_me":
+                actions.append({"action": ACTION_ITS_ME, "title": "It's me (15 min)"})
+            elif b == "snooze":   # this rule for 5 min, 15 min, 1 hour (snooze_for)
+                actions += [{"action": f"BESTNEST_SNOOZE_{rule['id']}_{m}M", "title": f"Snooze {_dur(m)}"}
+                            for m in rule["snooze_for"]]
+        have = {a["action"] for a in actions}
+        actions += [{"action": f"BESTNEST_SNOOZE_{rule['id']}_{h}H", "title": f"Snooze {_dur(h * 60)}"}
+                    for h in rule["snooze_hours"] if f"BESTNEST_SNOOZE_{rule['id']}_{h * 60}M" not in have]
         stream = camera if not camera.startswith("camera.") else ""
         extra: dict[str, Any] = {"actions": actions}
         if tap := self.s["tap"].get(stream or v["camera"]):

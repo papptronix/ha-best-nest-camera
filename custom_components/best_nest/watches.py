@@ -25,7 +25,7 @@ from typing import Any
 
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_sunset
+from homeassistant.helpers.event import async_track_state_change_event, async_track_sunset
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -48,12 +48,6 @@ GARAGE = ("The garage camera, inside the garage, now ({when}). {who}'s phone lef
 PORCH_STRUCTURE = {"package": {"selector": {"boolean": {}}, "required": True}, "what": {"selector": {"text": {}}}}
 GARAGE_STRUCTURE = {"message": {"selector": {"text": {}}, "required": True}, "person_inside": {"selector": {"boolean": {}}}}
 OPEN = ("on", "unlocked", "open")
-
-
-# The package notes' buttons: look again then, and remind only if it's still there.
-REMIND = {"BESTNEST_PACKAGE_REMIND_15": 15, "BESTNEST_PACKAGE_REMIND_60": 60}
-REMIND_BUTTONS = [{"action": "BESTNEST_PACKAGE_REMIND_15", "title": "Remind me in 15 min"},
-                  {"action": "BESTNEST_PACKAGE_REMIND_60", "title": "Remind me in 1 hour"}]
 
 
 def _clock(t: float | None = None) -> str:
@@ -92,7 +86,6 @@ class Watches:
         self.package: dict[str, Any] = {}          # {on, seen_at, what}
         self.look_file: dict[str, str] = {}       # watch -> its latest look file
         self._lock = asyncio.Lock()
-        self._remind_later: Callable[[], None] | None = None   # a "Remind me" waiting
         self._garage_busy = False
         self._unsubs: list[Callable[[], None]] = []
         self._listeners: list[Callable[[], None]] = []
@@ -110,15 +103,11 @@ class Watches:
             if self.pkg.get("door"):
                 self._unsubs.append(async_track_state_change_event(hass, [self.pkg["door"]], self._on_front_door))
             self._unsubs.append(async_track_sunset(hass, self._on_dusk, timedelta(minutes=30)))
-            self._unsubs.append(hass.bus.async_listen("mobile_app_notification_action", self._on_remind))
         if self.gar.get("door") and self.gar.get("camera"):
             people = self.gar.get("people") or [s.entity_id for s in hass.states.async_all("person")]
             self._unsubs.append(async_track_state_change_event(hass, people, self._on_person))
 
     def unload(self) -> None:
-        if self._remind_later:
-            self._remind_later()
-            self._remind_later = None
         for u in self._unsubs:
             u()
         self._unsubs.clear()
@@ -180,10 +169,9 @@ class Watches:
         return await self._ask(task, prompt, structure, f"media-source://media_source/local/{ROOT}/.looks/{name}.webp",
                                "image/webp")
 
-    async def _note(self, cfg: dict, title: str, message: str, picture: str, level: str, tag: str,
-                    buttons: list | None = None) -> None:
+    async def _note(self, cfg: dict, title: str, message: str, picture: str, level: str, tag: str) -> None:
         data = {"entity_id": picture, "tag": tag, "push": {"interruption-level": level},
-                **({"url": cfg["url"]} if cfg.get("url") else {}), **({"actions": buttons} if buttons else {})}
+                **({"url": cfg["url"]} if cfg.get("url") else {})}
         for t in cfg.get("notify") or []:
             domain, _, svc = t.partition(".")
             try:
@@ -247,22 +235,7 @@ class Watches:
                 self._changed()
                 await self._note(self.pkg, "\U0001F4E6 Package at the front door",
                                  f"{(w[:1].upper() + w[1:]) if w else 'A package'}, left at {_clock()}.",
-                                 "camera.bestnest_package_look", "passive", "package_watch", REMIND_BUTTONS)
-
-    @callback
-    def _on_remind(self, event: Event) -> None:
-        """"Remind me in 15 min / 1 hour" on a package note: look at the porch again then (the latest tap counts)."""
-        minutes = REMIND.get(str(event.data.get("action") or ""))
-        if not minutes or not self.package.get("on"):
-            return
-        if self._remind_later:
-            self._remind_later()
-
-        @callback
-        def later(_now) -> None:
-            self._remind_later = None
-            self.hass.async_create_background_task(self._recheck("remind"), "best_nest package reminder")
-        self._remind_later = async_call_later(self.hass, minutes * 60, later)
+                                 "camera.bestnest_package_look", "passive", "package_watch")
 
     async def _recheck(self, why: str) -> None:
         if why != "person":
@@ -274,8 +247,7 @@ class Watches:
     async def _recheck_now(self, why: str) -> None:
         if not self.package.get("on"):
             return
-        if why != "remind":
-            await asyncio.sleep(90)   # (a courier or a visitor gone first)
+        await asyncio.sleep(90)
         porch = await self._look("package", self.pkg["camera"], "Package check", PORCH.format(when=_clock()), PORCH_STRUCTURE)
         if not porch:
             return
@@ -291,15 +263,10 @@ class Watches:
                 await self._note(self.pkg, "\U0001F4E6 Package picked up",
                                  f"The package left at the front door {_at(seen)} is gone; someone was at the door at {_clock()}.",
                                  self._snapshot_cam(self.pkg["camera"]) or "", "passive", "package_watch")
-            elif why == "remind":
-                await self._note(self.pkg, "\U0001F4E6 Package no longer at the front door",
-                                 f"The package left {_at(seen)} isn't there any more"
-                                 f"{' (the front door was opened)' if taken_in else ''}.",
-                                 "camera.bestnest_package_look", "passive", "package_watch")
-        elif why in ("dusk", "remind"):
+        elif why == "dusk":
             await self._note(self.pkg, "\U0001F4E6 Package still at the front door",
                              f"{(w[:1].upper() + w[1:]) if w else 'A package'}, there since {_day(seen)}.",
-                             "camera.bestnest_package_look", "active", "package_watch", REMIND_BUTTONS)
+                             "camera.bestnest_package_look", "active", "package_watch")
 
     # ---- garage left open ----
     @callback
