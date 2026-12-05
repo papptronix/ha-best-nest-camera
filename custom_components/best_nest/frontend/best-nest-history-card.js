@@ -274,6 +274,13 @@ class BestNestHistoryCard extends HTMLElement {
       .list { flex: 1 1 auto; overflow-y: auto; padding: 4px 12px 16px; min-height: 120px; -webkit-overflow-scrolling: touch;
               overscroll-behavior: contain; display: flex; flex-direction: column; gap: 6px; }
       :host(:not([fill])) .list { overflow: visible; }
+      /* pull to refresh: a gold ring that follows the finger, then spins while the day reloads */
+      .ptr { height: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; flex: none; }
+      .ptr.back { transition: height .25s ease; }
+      .ptr-spin { width: 26px; height: 26px; border-radius: 50%; border: 3px solid color-mix(in srgb, var(--primary-text-color) 15%, transparent);
+                  border-top-color: var(--primary-color, #c8922a); transform: rotate(calc(var(--pull, 0) * 300deg)); opacity: var(--pullo, 0); }
+      .ptr.go .ptr-spin { opacity: 1; animation: ptrspin .8s linear infinite; }
+      @keyframes ptrspin { to { transform: rotate(360deg); } }
       .row { display: flex; align-items: center; gap: 16px; padding: 9px; border-radius: 20px; background: var(--bg);
              cursor: pointer; outline: none; flex: 0 0 auto; -webkit-tap-highlight-color: transparent;
              -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); transition: background .15s; }
@@ -314,6 +321,7 @@ class BestNestHistoryCard extends HTMLElement {
         <div class="chips" id="kinds" aria-label="Event type"></div>
         <div class="chips" id="zones" aria-label="Zone"></div>
       </div>
+      <div class="ptr" id="ptr" aria-hidden="true"><div class="ptr-spin"></div></div>
       <div class="list" id="list"></div>
     </div>`;
     const $ = (id) => r.getElementById(id);
@@ -344,10 +352,52 @@ class BestNestHistoryCard extends HTMLElement {
     this.$video.addEventListener("ended", () => { this.$box.hidden = true; this._nextPart(); });
     this.$video.addEventListener("play", () => this._boxLoop());
     this._ctlInit();
+    this._ptrInit();
     for (const ev of ["seeked", "timeupdate", "pause", "loadedmetadata"]) this.$video.addEventListener(ev, () => this._drawBox());
     window.addEventListener("resize", () => this._drawBox());
     this.$video.addEventListener("loadedmetadata", () =>
       this.$frame.classList.toggle("portrait", this.$video.videoHeight > this.$video.videoWidth));
+  }
+
+  // ---------- pull to refresh ----------
+  // A pull down on the list while it's at the top (or the page, when the card doesn't fill the screen) reloads the days
+  // and the day shown: the clips recorded since the page opened. The pull is kept from the app (iOS would reload all of
+  // Home Assistant).
+  _ptrInit() {
+    const list = this.$list, ptr = this.shadowRoot.getElementById("ptr"), SHOW = 64, GO = 60;
+    const atTop = () => (this.c.fill ? list.scrollTop <= 0 : (document.scrollingElement || document.documentElement).scrollTop <= 0);
+    let p = null;
+    const set = (h) => {
+      ptr.style.height = `${h}px`;
+      ptr.style.setProperty("--pull", String(h / SHOW));
+      ptr.style.setProperty("--pullo", String(Math.min(1, h / GO)));
+    };
+    list.addEventListener("touchstart", (e) => {
+      if (this._ptrBusy || e.touches.length !== 1 || !atTop()) { p = null; return; }
+      p = { y0: e.touches[0].clientY, h: 0 };
+      ptr.classList.remove("back");
+    }, { passive: true });
+    list.addEventListener("touchmove", (e) => {
+      if (!p) return;
+      const dy = e.touches[0].clientY - p.y0;
+      if (dy <= 0 || !atTop()) { if (p.h) set(0); p.h = 0; return; }
+      e.preventDefault();
+      p.h = Math.min(SHOW + 16, dy * 0.5);
+      set(p.h);
+    }, { passive: false });
+    const end = async () => {
+      const g = p; p = null;
+      if (!g || !g.h) return;
+      ptr.classList.add("back");
+      if (g.h < GO) { set(0); return; }
+      set(SHOW - 18); ptr.classList.add("go"); this._ptrBusy = true;
+      const t0 = Date.now();
+      try { await this._loadDays(); } catch (e) { /* the list stays as it was */ }
+      await new Promise((r) => setTimeout(r, Math.max(0, 500 - (Date.now() - t0))));   // long enough to be seen
+      ptr.classList.remove("go"); set(0); this._ptrBusy = false;
+    };
+    list.addEventListener("touchend", end);
+    list.addEventListener("touchcancel", end);
   }
 
   // ---------- our labels in step with the native video controls ----------

@@ -79,7 +79,7 @@ No camera streams between events, so it doesn't use your internet or Google's st
 The **Best Nest Camera** page in the sidebar is your event history: the newest clip on top, a list of events below
 ("Person · Front door", "3:06 PM · 17 sec"). Tap one to play it with the yellow box. Pick a day, or filter by
 camera, by type (people, doorbell, motion and sound, doors) or by zone, so passers-by on the street can be hidden.
-Pick a camera to watch it live until you tap an event.
+Pick a camera to watch it live until you tap an event. Pull the list down to load clips recorded since you opened it.
 
 You can also put the history on any dashboard:
 
