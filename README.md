@@ -212,6 +212,8 @@ garage: {camera: garage, door: binary_sensor.garage_door, notify: [notify.mobile
 - **Package at the door**: someone at the door who looks like a courier → a look at the porch 90 seconds later; a
   package there turns on `binary_sensor.bestnest_package_at_the_door` and sends a quiet note with the picture. It notices
   when it's picked up (and tells you if nobody opened the door), and reminds you after dark if it's still there.
+  Its notes have **Remind me in 15 min / 1 hour**: it looks at the porch again then and reminds you only if the
+  package is still there (otherwise it says it's gone).
 - **Garage left open**: someone leaves while the garage door is open and it's still open 2 minutes later → a note
   written by the AI from a look inside: who left, when, and which of your cars are still there.
 
