@@ -16,6 +16,7 @@ The pictures in these notifications: camera.bestnest_package_look / camera.bestn
 from __future__ import annotations
 
 import asyncio
+import re
 import logging
 import secrets
 import time
@@ -48,6 +49,16 @@ GARAGE = ("The garage camera, inside the garage, now ({when}). {who}'s phone lef
 PORCH_STRUCTURE = {"package": {"selector": {"boolean": {}}, "required": True}, "what": {"selector": {"text": {}}}}
 GARAGE_STRUCTURE = {"message": {"selector": {"text": {}}, "required": True}, "person_inside": {"selector": {"boolean": {}}}}
 OPEN = ("on", "unlocked", "open")
+
+
+# The notes' snooze buttons: each mutes that watch's notes (package / garage) for that long.
+WATCH_SNOOZE = re.compile(r"^BESTNEST_WATCH_SNOOZE_(package|garage)_(\d+)M$")
+SNOOZE_FOR = (5, 15, 60)
+
+
+def _snooze_buttons(watch: str) -> list[dict[str, str]]:
+    return [{"action": f"BESTNEST_WATCH_SNOOZE_{watch}_{m}M", "title": f"Snooze {m} min" if m < 60 else "Snooze 1 hour"}
+            for m in SNOOZE_FOR]
 
 
 def _clock(t: float | None = None) -> str:
@@ -85,6 +96,7 @@ class Watches:
         self.store: Store[dict[str, Any]] = Store(hass, 1, "best_nest.watches")
         self.package: dict[str, Any] = {}          # {on, seen_at, what}
         self.look_file: dict[str, str] = {}       # watch -> its latest look file
+        self.snoozed: dict[str, float] = {}       # watch -> its notes muted until (epoch)
         self._lock = asyncio.Lock()
         self._garage_busy = False
         self._unsubs: list[Callable[[], None]] = []
@@ -97,7 +109,9 @@ class Watches:
     async def async_load(self) -> None:
         d = await self.store.async_load() or {}
         self.package, self.look_file = d.get("package", {}), d.get("looks", {})
+        self.snoozed = d.get("snoozed", {})
         hass = self.hass
+        self._unsubs.append(hass.bus.async_listen("mobile_app_notification_action", self._on_snooze))
         if self.pkg.get("camera"):
             self._unsubs.append(hass.bus.async_listen("nest_event", self._on_nest))
             if self.pkg.get("door"):
@@ -117,7 +131,7 @@ class Watches:
         return lambda: self._listeners.remove(fn)
 
     def _changed(self) -> None:
-        self.store.async_delay_save(lambda: {"package": self.package, "looks": self.look_file}, 2)
+        self.store.async_delay_save(lambda: {"package": self.package, "looks": self.look_file, "snoozed": self.snoozed}, 2)
         for fn in list(self._listeners):
             fn()
 
@@ -170,8 +184,12 @@ class Watches:
                                "image/webp")
 
     async def _note(self, cfg: dict, title: str, message: str, picture: str, level: str, tag: str) -> None:
+        watch = "package" if cfg is self.pkg else "garage"
+        if self.snoozed.get(watch, 0) > time.time():
+            _LOGGER.info("Best Nest Camera watch: %s note not sent (snoozed): %s", watch, title)
+            return
         data = {"entity_id": picture, "tag": tag, "push": {"interruption-level": level},
-                **({"url": cfg["url"]} if cfg.get("url") else {})}
+                **({"url": cfg["url"]} if cfg.get("url") else {}), "actions": _snooze_buttons(watch)}
         for t in cfg.get("notify") or []:
             domain, _, svc = t.partition(".")
             try:
@@ -179,6 +197,14 @@ class Watches:
                                                     blocking=True)
             except Exception as err:  # noqa: BLE001
                 _LOGGER.warning("Best Nest Camera watch: %s failed: %s", t, err)
+
+    @callback
+    def _on_snooze(self, event: Event) -> None:
+        """"Snooze 5 min / 15 min / 1 hour" on a package or garage note: that watch's notes are muted that long."""
+        m = WATCH_SNOOZE.match(str(event.data.get("action") or ""))
+        if m:
+            self.snoozed[m.group(1)] = time.time() + int(m.group(2)) * 60
+            self._changed()
 
     # ---- package at the door ----
     @callback

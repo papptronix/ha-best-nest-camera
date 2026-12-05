@@ -20,7 +20,7 @@ streams that keep working, all inside Home Assistant.
 - 🖼️ **A history like the Nest app.** Day picker, filters by camera, type and zone, and moving thumbnails that zoom in on what moved.
 - 🟨 **See the motion at a glance.** A yellow box follows whatever moved while a clip plays.
 - 🚨 **Alerts that play live.** Press and hold a notification: the camera live for the first seconds, then the event's recording with the box.
-- 🔔 **Critical when it matters.** Alert rules for while you're away and overnight: a person in the yard or a door opening can come through as a **critical** alert, even on silent or in a Focus. The front (deliveries) stays time-sensitive. Alerts carry **Snooze**, **It's me** and a one-tap **Reset away alert**.
+- 🔔 **Critical when it matters.** Alert rules for while you're away and overnight: a person in the yard or a door opening can come through as a **critical** alert, even on silent or in a Focus. The front (deliveries) stays time-sensitive. Alerts and package notes have **Snooze 5 min / 15 min / 1 hour**, **It's me**, and a one-tap reset.
 - 🤖 **AI that checks for you** (optional). "A courier leaves a box at the door." And when it's just rain on the lens, the alert quietly becomes "Probably a false alarm".
 - 🕒 **A camera timeline card.** The latest events across all your cameras, with an unread count and one-line AI captions.
 - 🗺️ **Who was where, at a glance.** A map card puts a bubble on a picture of your home wherever a camera just saw someone, playing that moment. Tap it for the recording.
@@ -130,7 +130,7 @@ cameras watch the front, the yard and the inside, and your door and motion senso
 | Starting point | What you get |
 |---|---|
 | Away alerts | While nobody's home: yard and inside **critical**, the front time-sensitive (deliveries, gardeners), doors opened |
-| Away + overnight | + at night while you're home: yard critical (held back if a door was just used: probably one of you), the front time-sensitive with **Snooze 1/3 hours** |
+| Away + overnight | + at night while you're home: yard critical (held back if a door was just used: probably one of you), the front time-sensitive with **Snooze 5 min / 15 min / 1 hour / 3 hours** |
 | Everything | + yard alerts in the evening, and **someone walking around the house** (a person on two sides within 3 minutes) |
 
 These are the author's own house rules, made generic. They're written into the options as YAML, so you can change
@@ -148,9 +148,13 @@ anything afterwards. A rule:
   quiet_when: "{{ ... }}"             # held back (e.g. a door was just used)
   soften_when: "{{ ... }}"            # critical becomes time-sensitive
   message: "{{ camera_name }} · Nobody's home"
-  buttons: [reset]                    # reset, its_me, snooze (15 min); snooze_hours: [1, 3] for this rule
+  buttons: [reset, snooze]            # reset; its_me (all alerts, 15 min); snooze: this rule 5 min / 15 min / 1 hour
+  snooze_for: [5, 15, 60]             # optional: the snooze button's choices, in minutes (snooze_hours: [3] adds hours)
   cooldown: 5                         # minutes
 ```
+
+Every alert from a rule with `snooze` has **Snooze 5 min / 15 min / 1 hour** buttons: they mute that rule only (a
+doorbell ring still comes through), not your other alerts. **It's me** mutes all of them for 15 minutes.
 
 Templates can use `camera`, `camera_name`, `event`, `zone`, `event_title`, `entity_id`, `entity_name`, and `away`,
 `home`, `night`, `vacation`, `snoozed`. The settings say who's home (`presence`, default `zone.home`; `guest`), what
@@ -215,6 +219,8 @@ garage: {camera: garage, door: binary_sensor.garage_door, notify: [notify.mobile
   when it's picked up (and tells you if nobody opened the door), and reminds you after dark if it's still there.
 - **Garage left open**: someone leaves while the garage door is open and it's still open 2 minutes later → a note
   written by the AI from a look inside: who left, when, and which of your cars are still there.
+
+Both watches' notes have **Snooze 5 min / 15 min / 1 hour**: that watch's notes are muted that long.
 
 ### Timeline extras
 
