@@ -248,10 +248,14 @@ class BestNestHistoryCard extends HTMLElement {
       /* Our labels fade with the browser's own video controls. The browser doesn't say when its controls fade, so _ctl* re-runs WebKit's own rules
          (modern-media-controls auto-hide-controller.js); on iPhone/iPad they sit just below its top buttons. */
       .pill { z-index: 3; }
-      .pill, .livebtn { transition: opacity .25s, top .2s; }
+      .pill, .livebtn { transition: opacity .25s, top .2s, left .2s, right .2s; }
       .frame.faded .pill, .frame.faded .livebtn { opacity: 0; pointer-events: none; }
       /* iPhone/iPad: top left, and just below the native top buttons only while they're on screen (the video showing) */
       .frame.ios:has(> video:not([hidden])) .pill, .frame.ios:has(> video:not([hidden])) .livebtn { top: 36px; }
+      /* ...and out to the same edges as WebKit's own controls (its InsideMargin: 6 px) */
+      .frame.ios:has(> video:not([hidden])) .pill { left: 6px; }
+      .frame.ios:has(> video:not([hidden])) .livebtn { right: 6px; }
+      .frame.ios:has(> video:not([hidden])):has(.livebtn:not([hidden])) .pill { max-width: calc(100% - 138px); }
       .play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 60px; height: 60px;
               border-radius: 50%; border: 0; background: rgba(255,255,255,.22); color: #fff; cursor: pointer; display: flex;
               align-items: center; justify-content: center; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
