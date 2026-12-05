@@ -119,6 +119,17 @@ class BestNestHistoryCard extends HTMLElement {
     this.c = { root: "bestnest", sensor: "sensor.bestnest_last_event", keep_days: 14, cameras: {}, zones: {}, fill: true,
                url_path: "best-nest", ...c };
     this.toggleAttribute("fill", !!this.c.fill);
+    this.toggleAttribute("page", !!this.c.page);
+    if (this.c.page && !this._fit) {
+      // From the card's top to the screen's bottom edge (the panel's own height isn't set): measured, and again on a
+      // resize or a turn of the phone.
+      this._fit = () => {
+        const top = Math.max(0, this.getBoundingClientRect().top + (window.scrollY || 0));
+        this.style.setProperty("--page-h", `${Math.round(window.innerHeight - top)}px`);
+      };
+      window.addEventListener("resize", this._fit);
+      requestAnimationFrame(this._fit);
+    }
     this._cam = null;   // camera filter (null = all)
     this._kind = null;  // event type filter (a GROUP, null = all)
     this._zone = null;  // zone filter (a slug, NOZONE = outside every zone, null = all)
@@ -126,6 +137,7 @@ class BestNestHistoryCard extends HTMLElement {
   }
 
   connectedCallback() {
+    if (this._fit) requestAnimationFrame(this._fit);
     window.addEventListener("location-changed", this._onLoc);
     window.addEventListener("popstate", this._onLoc);
     if (this._hass) { this._fromUrl(); this._render(); }
@@ -202,6 +214,10 @@ class BestNestHistoryCard extends HTMLElement {
       /* Own frosted backgrounds: in a panel view HA makes --ha-card-background transparent. */
       .wrap { display: flex; flex-direction: column; max-width: 720px; margin: 0 auto; }
       :host([fill]) .wrap { height: calc(100dvh - var(--header-height, 56px) - 8px - env(safe-area-inset-bottom, 0px)); }
+      /* the sidebar page: the card fills the page to the bottom edge; the list scrolls clear of the home bar */
+      :host([page]) { display: block; }
+      :host([page]) .wrap { height: var(--page-h, calc(100dvh - 8px)); }
+      :host([page]) .list { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
       button { font: inherit; color: inherit; }
       ha-icon { --mdc-icon-size: 20px; display: inline-flex; }
 
@@ -818,7 +834,7 @@ class BestNestHistoryCard extends HTMLElement {
       el = document.createElement("webrtc-camera");
       el.__noHistory = true;   // no history icon on the live picture of the history page itself
       el.__bestnest = true;    // Best Nest Camera's camera behaviour (best-nest-camera-card.js: WebRTC first, ...)
-      const base = window.bestNestCameraConfig ? window.bestNestCameraConfig(s, "") : { url: s, muted: true, ui: true, intersection: 0 };
+      const base = window.bestNestCameraConfig ? window.bestNestCameraConfig(s, this._camName(s)) : { url: s, muted: true, ui: true, intersection: 0 };
       el.setConfig(Object.assign(base, (this.c.live || {})[s] || {}));
     }
     el.hass = this._hass;
@@ -864,7 +880,7 @@ class BestNestPanel extends HTMLElement {
     if (!this._card) {
       this.style.cssText = "display: block; height: 100%; background: var(--primary-background-color);";
       this._card = document.createElement("best-nest-history-card");
-      this._card.setConfig({ fill: true });
+      this._card.setConfig({ fill: true, page: true });
       this.appendChild(this._card);
     }
     this._card.hass = h;
