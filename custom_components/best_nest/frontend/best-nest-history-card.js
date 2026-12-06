@@ -1067,8 +1067,9 @@ class BestNestPanel extends HTMLElement {
       :host { display: flex; flex-direction: column; height: 100%; background: var(--primary-background-color);
               color: var(--primary-text-color); }
       .hdr { flex: 0 0 auto; background: var(--app-header-background-color, var(--primary-color));
-             color: var(--app-header-text-color, var(--text-primary-color, #fff));
-             padding-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px)); }
+             color: var(--app-header-text-color, var(--text-primary-color, #fff)); }
+      /* no safe-area padding here: Home Assistant already puts a custom panel below the status bar (owner 2026-12-06:
+         a second status bar's worth of blank space above the header on the iPhone) */
       .bar { display: flex; align-items: center; height: var(--header-height, 56px); padding: 0 4px 0 4px; gap: 4px; }
       .title { font-size: 20px; font-weight: 400; margin-left: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .tabs { display: flex; overflow-x: auto; scrollbar-width: none; padding: 0 8px; }
