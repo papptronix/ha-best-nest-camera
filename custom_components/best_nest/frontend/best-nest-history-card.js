@@ -290,6 +290,7 @@ class BestNestHistoryCard extends HTMLElement {
               -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); }
       .chip.on { background: var(--primary-text-color); color: var(--card-background-color, #fff); }
       .chip .n { opacity: .6; margin-left: 6px; font-variant-numeric: tabular-nums; }
+      .chip.zero:not(.on) { opacity: .6; }
 
       .list { flex: 1 1 auto; overflow-y: auto; padding: 4px 12px 16px; min-height: 120px; -webkit-overflow-scrolling: touch;
               overscroll-behavior: contain; display: flex; flex-direction: column; gap: 6px; }
@@ -602,8 +603,9 @@ class BestNestHistoryCard extends HTMLElement {
     if (!this.$menu.hidden) this._renderMenu();
     // Filters: only what this day has.
     const order = Object.keys(this.c.cameras);
-    // The picked camera stays (a camera opened from its card may have no events this day).
-    const cams = [...new Set(items.map((i) => i.s).concat(this._cam ? [this._cam] : []))]
+    // Every camera is listed, events this day or not (owner 2026-12-06: from the sidebar a day where only one camera
+    // recorded had no camera chips, often no filter button at all): a chip opens that camera's timeline with live on top.
+    const cams = [...new Set(order.concat(items.map((i) => i.s), this._cam ? [this._cam] : []))]
       .sort((a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99));
     const groups = GROUP_ORDER.filter((g) => items.some((i) => i.group === g));
     if (this._kind && !groups.includes(this._kind)) this._kind = null;
@@ -611,7 +613,7 @@ class BestNestHistoryCard extends HTMLElement {
     const zones = [...new Set(items.flatMap((i) => (i.zones.length ? i.zones : [NOZONE])))]
       .sort((a, b) => (a === NOZONE) - (b === NOZONE) || (zorder.indexOf(a) + 1 || 50) - (zorder.indexOf(b) + 1 || 50) || a.localeCompare(b));
     if (this._zone && !zones.includes(this._zone)) this._zone = null;
-    const chip = (attr, val, label, on, n) => `<button class="chip${on ? " on" : ""}" data-${attr}="${esc(val)}" aria-pressed="${on}">` +
+    const chip = (attr, val, label, on, n) => `<button class="chip${on ? " on" : ""}${n === 0 ? " zero" : ""}" data-${attr}="${esc(val)}" aria-pressed="${on}">` +
       `${esc(label)}${n === undefined ? "" : `<span class="n">${n}</span>`}</button>`;
     this.$cams.innerHTML = cams.length > 1 ? [chip("cam", "", "All cameras", !this._cam)]
       .concat(cams.map((s) => chip("cam", s, this._camName(s), this._cam === s, items.filter((i) => i.s === s).length))).join("") : "";
