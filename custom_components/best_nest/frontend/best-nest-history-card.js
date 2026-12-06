@@ -228,7 +228,9 @@ class BestNestHistoryCard extends HTMLElement {
 
       .player { padding: 8px 12px 0; flex: 0 0 auto; }
       .player[hidden] { display: none; }
+      /* the camera card inside takes the frame's rounding (a theme's 28 px card corners showed black inside it) */
       .frame { position: relative; background: #000; border-radius: 18px; overflow: hidden; aspect-ratio: 16 / 9;
+               --ha-card-border-radius: 18px;
                max-height: 42vh; margin: 0 auto; }
       .frame.portrait { aspect-ratio: 3 / 4; }
       .frame video, .frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
@@ -958,6 +960,10 @@ class BestNestHistoryCard extends HTMLElement {
       window.__camHandoff = null;
       this._src = ho;
       el = ho.card;
+      // Its shape lives on the camera card it came from (--bn-shape): taken along, or the player falls back to 16:9
+      // (owner 2026-12-06: the 3:4 doorbell from the Outside tab showed 630 px wide in a 266 px frame, "zoomed in").
+      const shape = ho.parent && ho.parent.nodeType === 1 ? getComputedStyle(ho.parent).getPropertyValue("--bn-shape").trim() : "";
+      if (shape && !el.style.getPropertyValue("--bn-shape")) el.style.setProperty("--bn-shape", shape);
       el.__adopted = true;   // its tap no longer opens history; its history icon hidden while here
       const ic = el.querySelector && el.querySelector(".controls .history");
       if (ic) ic.style.display = "none";
