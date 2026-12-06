@@ -270,6 +270,9 @@ class BestNestHistoryCard extends HTMLElement {
                display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
                -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); }
       .round.on { background: var(--primary-text-color); color: var(--card-background-color, #fff); }
+      /* taps on the controls and events never select their text (owner 2026-12-06: tapping a chip highlighted it) */
+      button, .row, .bar, .filters, .chips { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+               -webkit-tap-highlight-color: transparent; }
       .round[hidden] { display: none; }
       .menu { position: absolute; left: 12px; top: 58px; z-index: 5; min-width: 220px; max-height: 50vh; overflow-y: auto;
               background: var(--bg-sel); border-radius: 18px; padding: 6px; box-shadow: 0 10px 30px rgba(0,0,0,.25);
@@ -357,8 +360,7 @@ class BestNestHistoryCard extends HTMLElement {
     this.$menu.addEventListener("click", (e) => { const b = e.target.closest("[data-day]"); if (!b) return;
       this._menu(false); this._pickDay(b.dataset.day); });
     r.addEventListener("click", (e) => { if (!this.$menu.hidden && !e.composedPath().includes(this.$menu)) this._menu(false); });
-    this.$filt.addEventListener("click", () => { this.$filters.hidden = !this.$filters.hidden;
-      this.$filt.setAttribute("aria-expanded", String(!this.$filters.hidden)); });
+    this.$filt.addEventListener("click", () => { this.$filters.hidden = !this.$filters.hidden; this._filtOn(); });
     this.$cams.addEventListener("click", (e) => { const b = e.target.closest("[data-cam]"); if (!b) return;
       this._cam = b.dataset.cam || null; this._picked = false; this._render(); });
     this.$kinds.addEventListener("click", (e) => { const b = e.target.closest("[data-kind]"); if (!b) return;
@@ -587,6 +589,14 @@ class BestNestHistoryCard extends HTMLElement {
       .map((z) => this._zoneName(z)).join(", ");
   }
 
+  // The filter button is filled while its chips are open or a filter is on (owner 2026-12-06: it only filled with a
+  // filter on, so from the sidebar it stayed plain while open, unlike a camera's own timeline, which opens filtered).
+  _filtOn() {
+    const open = !this.$filters.hidden;
+    this.$filt.classList.toggle("on", open || !!(this._cam || this._kind || this._zone));
+    this.$filt.setAttribute("aria-expanded", String(open));
+  }
+
   _camName(s) { return this.c.cameras[s] || words(s.replace(/_/g, "-")).replace(/^./, (c) => c.toUpperCase()); }
 
   _dayLabel(d) {
@@ -622,9 +632,9 @@ class BestNestHistoryCard extends HTMLElement {
     const inZone = (z) => items.filter((i) => (z === NOZONE ? !i.zones.length : i.zones.includes(z))).length;
     this.$zones.innerHTML = zones.length > 1 ? [chip("zone", "", "All zones", !this._zone)]
       .concat(zones.map((z) => chip("zone", z, this._zoneName(z), this._zone === z, inZone(z)))).join("") : "";
-    this.$filt.classList.toggle("on", !!(this._cam || this._kind || this._zone));
     this.$filt.hidden = cams.length < 2 && groups.length < 2 && zones.length < 2;
     if (this.$filt.hidden) this.$filters.hidden = true;
+    this._filtOn();
     const vis = this._visible();
     // On top: an event that was picked; else with one camera picked, that camera live; else the newest event (shown
     // as a picture until Play).
