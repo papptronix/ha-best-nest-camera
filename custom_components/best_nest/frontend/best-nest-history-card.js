@@ -370,7 +370,12 @@ class BestNestHistoryCard extends HTMLElement {
     r.addEventListener("click", (e) => { if (!this.$menu.hidden && !e.composedPath().includes(this.$menu)) this._menu(false); });
     this.$filt.addEventListener("click", () => { this.$filters.hidden = !this.$filters.hidden; this._filtOn(); this._chipsToOn(); });
     this.$cams.addEventListener("click", (e) => { const b = e.target.closest("[data-cam]"); if (!b) return;
-      this._cam = b.dataset.cam || null; this._picked = false; this._render(); });
+      this._cam = b.dataset.cam || null; this._picked = false;
+      // A type or zone this camera never had is let go (owner 2026-12-06: Sidewalk/Street stayed on for the doorbell)
+      const all = this._allItems();
+      if (this._kind && !all.some((i) => this._match(i, { kind: false }) && i.group === this._kind)) this._kind = null;
+      if (this._zone && !all.some((i) => this._match(i, { zone: false }) && this._inZone(i, this._zone))) this._zone = null;
+      this._render(); });
     this.$kinds.addEventListener("click", (e) => { const b = e.target.closest("[data-kind]"); if (!b) return;
       this._kind = b.dataset.kind || null; this._render(); });
     this.$zones.addEventListener("click", (e) => { const b = e.target.closest("[data-zone]"); if (!b) return;
@@ -543,7 +548,9 @@ class BestNestHistoryCard extends HTMLElement {
     this._render();
     for (const d of this._shownDays()) if (this._days.includes(d)) await this._loadDay(d, true);
     // The other days in the background: their counts in the day menu, and switching is instant.
-    for (const d of this._days) if (!dayCache.has(`${this.c.root}/${d}`)) { await this._loadDay(d).catch(() => {}); }
+    let more = false;
+    for (const d of this._days) if (!dayCache.has(`${this.c.root}/${d}`)) { more = true; await this._loadDay(d).catch(() => {}); }
+    if (more) this._render();   // the filter counts cover every day once they're all in
   }
 
   async _loadDay(day, force) {
@@ -634,10 +641,20 @@ class BestNestHistoryCard extends HTMLElement {
     this.$daylabel.textContent = d ? this._dayLabel(d) : "Today";
   }
 
-  _visible() {
-    return (this._items || []).filter((i) => (!this._cam || i.s === this._cam) && (!this._kind || i.group === this._kind)
-      && (!this._zone || (this._zone === NOZONE ? !i.zones.length : i.zones.includes(this._zone))));
+  _inZone(i, z) { return z === NOZONE ? !i.zones.length : i.zones.includes(z); }
+
+  // Does an event pass the filters? skip: {cam|kind|zone: false} leaves one out (for that row's chip counts).
+  _match(i, skip = {}) {
+    return (skip.cam === false || !this._cam || i.s === this._cam) && (skip.kind === false || !this._kind || i.group === this._kind)
+      && (skip.zone === false || !this._zone || this._inZone(i, this._zone));
   }
+
+  _filtered() { return !!(this._cam || this._kind || this._zone); }
+
+  // Every kept day's events (the chips count these: the same numbers however far the list is scrolled).
+  _allItems() { return this._allDays().flatMap((d) => dayCache.get(`${this.c.root}/${d}`) || []); }
+
+  _visible() { return (this._items || []).filter((i) => this._match(i)); }
 
   _zoneName(z) { return z === NOZONE ? "No zone" : (this.c.zones || {})[z] || words(z); }
 
@@ -681,13 +698,14 @@ class BestNestHistoryCard extends HTMLElement {
   // ---------- drawing ----------
   _render() {
     if (!this._root || !this._days) return;
-    const items = this._items || [];
+    const items = this._allItems();
     this._labelDay();
     if (!this.$menu.hidden) this._renderMenu();
-    // Filters: only what this day has.
+    // Filters over every kept day. Each chip's count is what that chip would show with the other two filters kept
+    // (owner 2026-12-06: with the doorbell picked, "People 124" still counted every camera).
     const order = Object.keys(this.c.cameras);
-    // Every camera is listed, events this day or not (owner 2026-12-06: from the sidebar a day where only one camera
-    // recorded had no camera chips, often no filter button at all): a chip opens that camera's timeline with live on top.
+    // Every camera is listed, events or not (owner 2026-12-06: from the sidebar a day where only one camera recorded
+    // had no camera chips): a chip opens that camera's timeline with live on top.
     const cams = [...new Set(order.concat(items.map((i) => i.s), this._cam ? [this._cam] : []))]
       .sort((a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99));
     const groups = GROUP_ORDER.filter((g) => items.some((i) => i.group === g));
@@ -696,13 +714,16 @@ class BestNestHistoryCard extends HTMLElement {
     const zones = [...new Set(items.flatMap((i) => (i.zones.length ? i.zones : [NOZONE])))]
       .sort((a, b) => (a === NOZONE) - (b === NOZONE) || (zorder.indexOf(a) + 1 || 50) - (zorder.indexOf(b) + 1 || 50) || a.localeCompare(b));
     if (this._zone && !zones.includes(this._zone)) this._zone = null;
+    const forCam = items.filter((i) => this._match(i, { cam: false }));
+    const forKind = items.filter((i) => this._match(i, { kind: false }));
+    const forZone = items.filter((i) => this._match(i, { zone: false }));
     const chip = (attr, val, label, on, n) => `<button class="chip${on ? " on" : ""}${n === 0 ? " zero" : ""}" data-${attr}="${esc(val)}" aria-pressed="${on}">` +
       `${esc(label)}${n === undefined ? "" : `<span class="n">${n}</span>`}</button>`;
     this.$cams.innerHTML = cams.length > 1 ? [chip("cam", "", "All cameras", !this._cam)]
-      .concat(cams.map((s) => chip("cam", s, this._camName(s), this._cam === s, items.filter((i) => i.s === s).length))).join("") : "";
+      .concat(cams.map((s) => chip("cam", s, this._camName(s), this._cam === s, forCam.filter((i) => i.s === s).length))).join("") : "";
     this.$kinds.innerHTML = groups.length > 1 ? [chip("kind", "", "All events", !this._kind)]
-      .concat(groups.map((g) => chip("kind", g, GROUP_LABEL[g], this._kind === g, items.filter((i) => i.group === g).length))).join("") : "";
-    const inZone = (z) => items.filter((i) => (z === NOZONE ? !i.zones.length : i.zones.includes(z))).length;
+      .concat(groups.map((g) => chip("kind", g, GROUP_LABEL[g], this._kind === g, forKind.filter((i) => i.group === g).length))).join("") : "";
+    const inZone = (z) => forZone.filter((i) => this._inZone(i, z)).length;
     this.$zones.innerHTML = zones.length > 1 ? [chip("zone", "", "All zones", !this._zone)]
       .concat(zones.map((z) => chip("zone", z, this._zoneName(z), this._zone === z, inZone(z)))).join("") : "";
     this.$filt.hidden = cams.length < 2 && groups.length < 2 && zones.length < 2;
@@ -743,9 +764,11 @@ class BestNestHistoryCard extends HTMLElement {
     for (const i of vis) { if (!byDay.has(i.day)) byDay.set(i.day, []); byDay.get(i.day).push(i); }
     let h = "";
     this._shownDays().forEach((d, k) => {
-      // A heading for each day after the first (the day button names the first), as in the Nest app.
-      if (k) h += `<div class="dh" data-day="${d}">${esc(this._dayLabel(d))}</div>`;
       const rows = byDay.get(d) || [];
+      if (!rows.length && this._filtered()) return;   // a filtered list only has the days with something in it
+      // A heading for each day but the top one (the day button names it), as in the Nest app; a top day with nothing
+      // that passes the filter is left out, so the next day's heading is the first thing in the list.
+      if (k) h += `<div class="dh" data-day="${d}">${esc(this._dayLabel(d))}</div>`;
       if (!rows.length) {
         h += `<div class="row none" data-day="${d}"><div class="th ico"><ha-icon icon="mdi:cancel"></ha-icon></div>` +
           `<div class="tx"><div class="t1">${filtered ? "No events match the filter" : "No events recorded"}</div></div></div>`;
@@ -760,6 +783,9 @@ class BestNestHistoryCard extends HTMLElement {
           `<div class="t2">${esc(l2.join(" · "))}</div></div></div>`;
       }
     });
+    if (!vis.length && !this._moreDays())
+      h += `<div class="row none"><div class="th ico"><ha-icon icon="mdi:cancel"></ha-icon></div><div class="tx"><div class="t1">` +
+        `${this._kind || this._zone ? "No events match the filter" : `Nothing from the ${esc(this._camName(this._cam || "").toLowerCase())} camera in the last ${esc(String(this.c.keep_days))} days`}</div></div></div>`;
     if (!this._moreDays())
       h += `<div class="foot">${esc([this.c.scope && this.c.scope.replace(/^./, (c) => c.toUpperCase()), `kept ${this.c.keep_days} days`].filter(Boolean).join(" · "))}</div>`;
     this.$list.innerHTML = h;
