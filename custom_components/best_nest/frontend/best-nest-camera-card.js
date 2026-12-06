@@ -20,7 +20,11 @@ const BN_STYLE = ".player { background-color: black; background-position: center
 
 function bestNestCameraConfig(camera, name) {
   return { url: camera, title: name || "", poster: `camera.bestnest_${camera}_snapshot`, muted: true, intersection: 0,
-           ui: true, style: JSON.stringify(BN_STYLE.replace(/STREAM/g, camera)) };
+           ui: true, style: JSON.stringify(BN_STYLE.replace(/STREAM/g, camera)),
+           // Zoom only on purpose (owner 2026-12-06: the Front Yard camera "just zoomed in"): no tap-then-drag zoom (a tap
+           // and the start of a scroll did it) or scroll-wheel zoom (scrolling the page over a camera zoomed it), and
+           // nothing remembered: every camera opens at 1x. Pinch still zooms; drag moves a zoomed picture.
+           digital_ptz: { touch_tap_drag_zoom: false, mouse_wheel_zoom: false, persist: false } };
 }
 window.bestNestCameraConfig = bestNestCameraConfig;   // for other cards that open a camera (e.g. a floor plan)
 

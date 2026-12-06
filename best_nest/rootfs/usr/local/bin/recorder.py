@@ -33,6 +33,9 @@ ROOT = os.environ.get("BN_ROOT", "/media/bestnest")
 CAMERAS_FILE = os.path.join(ROOT, ".cameras.json")
 ZONES_FILE = os.path.join(ROOT, ".zones.json")
 DEVICES_FILE = os.path.join(ROOT, ".devices.json")  # stream -> Home Assistant device id (the card's live view)
+# Per camera (the integration writes it from its options, 2026-12-06): {"cameras": {stream: "always" | "away" | "never"}};
+# a camera not listed follows the add-on's `record` option.
+RECORD_FILE = os.path.join(ROOT, ".record.json")
 
 
 def write_json(path, data):
@@ -144,10 +147,25 @@ class Recorder:
         write_json(DEVICES_FILE, {v: k for k, v in out.items()})
         return True
 
-    def allowed(self):
-        if self.rule == "never":
+    def rule_for(self, stream):
+        """This camera's rule: from RECORD_FILE (re-read when it changes), else the add-on's `record` option."""
+        try:
+            m = os.path.getmtime(RECORD_FILE)
+            if m != getattr(self, "_rec_m", None):
+                self._rec_m = m
+                with open(RECORD_FILE) as f:
+                    cams = (json.load(f) or {}).get("cameras") or {}
+                self._rec = {k: v for k, v in cams.items() if v in ("always", "away", "never")}
+                log("per-camera recording:", ", ".join(f"{k} {v}" for k, v in sorted(self._rec.items())) or "none")
+        except (OSError, ValueError, AttributeError):
+            self._rec_m, self._rec = None, {}
+        return self._rec.get(stream, self.rule) if stream else self.rule
+
+    def allowed(self, stream=None):
+        rule = self.rule_for(stream)
+        if rule == "never":
             return False
-        if self.rule == "always":
+        if rule == "always":
             return True
         return self.home == "0"
 
@@ -185,7 +203,7 @@ class Recorder:
                 self.unmatched.add(data.get("device_id"))
                 log(f"event from a Nest device with no stream ({data.get('device_id')}): not recorded")
             return
-        if not self.allowed():
+        if not self.allowed(stream):
             return
         eid = re.sub(r"[^A-Za-z0-9]", "", str(data.get("nest_event_id") or ""))[:80]
         att = data.get("attachment") if isinstance(data.get("attachment"), dict) else {}
@@ -231,9 +249,9 @@ class Recorder:
             kind = "unlock" if old == "locked" and new == "unlocked" else None
         else:
             kind = (d.get("kind") or "open") if old == "off" and new == "on" else None
-        if not kind or not self.allowed():
-            return
         stream = d["stream"]
+        if not kind or not self.allowed(stream):
+            return
         log(f"record {stream}: {kind} ({d.get('name') or entity})")
         subprocess.Popen([HISTORY, stream, str(int(datetime.datetime.now().timestamp())), kind,
                           "D-" + zone_slug(d.get("name") or entity), "", "-", "", str(self.keep)],

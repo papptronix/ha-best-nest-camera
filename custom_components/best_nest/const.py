@@ -17,3 +17,6 @@ EVENT_LOOK: Final = "bestnest_look_ready"     # a quick look is ready {name, fil
 CONF_CARS: Final = "known_vehicles"     # optional: the household's cars, for the AI (text, or an input_text entity)
 CONF_RULES: Final = "rules"           # alert rules (rules.py)
 CONF_SECURITY: Final = "security"     # their settings: presence, guest, night, notify...
+CONF_TABS: Final = "camera_tabs"     # optional: the page's camera tabs [{name, cameras: [stream...]}]
+CONF_REC_ALWAYS: Final = "record_always"   # cameras that record also while someone is home
+CONF_REC_NEVER: Final = "record_never"     # cameras that never record (the rest: only while away)

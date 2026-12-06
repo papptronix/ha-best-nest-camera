@@ -340,6 +340,11 @@ class Timeline:
             if self.ai_task and not e.get("c") and not e.get("look") and CAPTION_KINDS & set(e["k"]):
                 self._caption_rec(e)
             return
+        # Only while watching (away, or night): a camera that also records while someone's home (option record_always,
+        # 2026-12-06) keeps those clips on the history page, not on the "while you were away" timeline (no plan
+        # bubbles, no AI captions for our own comings and goings).
+        if not self._watching():
+            return
         if not self._counts(stream, kinds.split(","), zones):
             return   # e.g. a person on the street: on the history page, not on the timeline
         if any(z and z != "-" and z not in self._zone_names for z in zones.split(",")):

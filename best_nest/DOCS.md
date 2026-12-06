@@ -17,7 +17,7 @@ Assistant, with a moving thumbnail that follows what moved. Not affiliated with 
 | `go2rtc` | `auto` (default): use a go2rtc already running at `go2rtc_url` (the go2rtc add-on, Frigate's), else start Best Nest Camera's own patched one. `built_in` / `external`: always one or the other. |
 | `go2rtc_config` | Leave empty: Best Nest Camera writes go2rtc's config from your Google Nest integration at each start (every Nest camera, named after it: "Front Yard camera" is `front_yard`). Or the path of your own go2rtc config (e.g. `/homeassistant/go2rtc.yaml`). |
 | `go2rtc_url` | Where go2rtc's API is. |
-| `record` | `away` (only while nobody is home: `zone.home` is 0), `always`, or `never`. |
+| `record` | `away` (only while nobody is home: `zone.home` is 0), `always`, or `never`. Per camera: the Best Nest Camera integration's options ("Record also while someone is home", "Never record"). |
 | `keep_days` | How many days of clips to keep (the oldest go first if the disk gets under 3 GB free). |
 | `cameras` | Only if a camera isn't matched by name: `{device: <Nest device name>, stream: <go2rtc stream>}`. |
 | `mask_cameras` | Outdoor cameras whose always-moving spots (a tree in the wind) are learned and ignored. |

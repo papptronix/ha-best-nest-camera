@@ -11,7 +11,8 @@ from homeassistant.helpers.selector import (EntitySelector, EntitySelectorConfig
                                             NumberSelectorMode, ObjectSelector, SelectOptionDict, SelectSelector, SelectSelectorConfig,
                                             SelectSelectorMode, TextSelector, TextSelectorConfig)
 
-from .const import CONF_AI_TASK, CONF_CARS, CONF_RULES, CONF_SECURITY, CONF_SLOTS, DOMAIN, SLOTS
+from .const import (CONF_AI_TASK, CONF_CARS, CONF_REC_ALWAYS, CONF_REC_NEVER, CONF_RULES, CONF_SECURITY, CONF_SLOTS,
+                    CONF_TABS, DOMAIN, SLOTS)
 from .presets import PRESETS, build
 from .rules import validate
 
@@ -48,7 +49,13 @@ class BestNestOptions(OptionsFlow):
                 errors["base"] = "invalid_rules"
             else:
                 return self.async_create_entry(data=data)
+        cams = self.hass.data.get(DOMAIN, {}).get("cameras", {})
+        pick = SelectSelector(SelectSelectorConfig(
+            options=[SelectOptionDict(value=k, label=v) for k, v in sorted(cams.items(), key=lambda kv: kv[1].lower())],
+            multiple=True, mode=SelectSelectorMode.LIST))
         schema = vol.Schema({
+            vol.Optional(CONF_REC_ALWAYS, description={"suggested_value": self.config_entry.options.get(CONF_REC_ALWAYS)}): pick,
+            vol.Optional(CONF_REC_NEVER, description={"suggested_value": self.config_entry.options.get(CONF_REC_NEVER)}): pick,
             vol.Optional(CONF_AI_TASK, description={"suggested_value": self.config_entry.options.get(CONF_AI_TASK)}):
                 EntitySelector(EntitySelectorConfig(domain="ai_task")),
             vol.Optional(CONF_CARS, description={"suggested_value": self.config_entry.options.get(CONF_CARS)}):
@@ -60,6 +67,8 @@ class BestNestOptions(OptionsFlow):
             vol.Optional(CONF_RULES, description={"suggested_value": self.config_entry.options.get(CONF_RULES)}):
                 ObjectSelector(),
             vol.Optional(CONF_SECURITY, description={"suggested_value": self.config_entry.options.get(CONF_SECURITY)}):
+                ObjectSelector(),
+            vol.Optional(CONF_TABS, description={"suggested_value": self.config_entry.options.get(CONF_TABS)}):
                 ObjectSelector(),
         })
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)

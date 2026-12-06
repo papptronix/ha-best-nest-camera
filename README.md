@@ -76,10 +76,16 @@ No camera streams between events, so it doesn't use your internet or Google's st
 
 ### The history page
 
-The **Best Nest Camera** page in the sidebar is your event history: the newest clip on top, a list of events below
-("Person · Front door", "3:06 PM · 17 sec"). Tap one to play it with the yellow box. Pick a day, or filter by
-camera, by type (people, doorbell, motion and sound, doors) or by zone, so passers-by on the street can be hidden.
-Pick a camera to watch it live until you tap an event. Pull the list down to load clips recorded since you opened it.
+The **Best Nest Camera** page in the sidebar has your cameras and their history:
+
+- **Camera tabs**: your cameras live, each with its last event ("Last: Person · 6:32 PM · 12 min ago"). By default one
+  "Cameras" tab and a "Doorbell" tab; set your own in the integration's options (Camera tabs, below).
+- **A camera**: tap it to watch it live with its own events below and the filter open. The picture carries on from
+  the tab, with no second stream. A tab with one camera opens straight into it.
+- **History**: every camera's events, newest first ("Person · Front door", "3:06 PM · 17 sec"), from today back
+  through the older days as you scroll. Tap one to play it with the yellow box. Filter by camera, by type (people,
+  doorbell, motion and sound, doors) or by zone, so passers-by on the street can be hidden. Pull the list down to load
+  clips recorded since you opened it.
 
 You can also put the history on any dashboard:
 
@@ -292,7 +298,7 @@ with everything on it built from the data above (the map card does the same on a
 
 | Option | Default | What it does |
 |---|---|---|
-| `record` | `away` | `away`: only while nobody's home (`zone.home` is 0). `always`, or `never` |
+| `record` | `away` | `away`: only while nobody's home (`zone.home` is 0). `always`, or `never`. Per camera: the integration's options (below) |
 | `keep_days` | 14 | Days of clips to keep (the oldest go first if the disk gets under 3 GB free) |
 | `go2rtc` | `auto` | `auto`: use a go2rtc that's already running (the go2rtc add-on, Frigate's), else start Best Nest Camera's own. Or `built_in` / `external` |
 | `go2rtc_config` | empty | Empty: Best Nest Camera writes go2rtc's config from your Google Nest integration. Or the path of your own config |
@@ -308,6 +314,12 @@ with everything on it built from the data above (the map card does the same on a
 |---|---|
 | AI task | For alert descriptions and timeline captions. The picture is sent to that AI provider |
 | Alert views | How many recent alerts keep their live view and recording (default 10) |
+| Record also while someone is home | Cameras whose events are recorded all the time, e.g. the outside ones. The others follow the add-on's `record` |
+| Never record | Cameras whose events are never recorded (alerts and live view still work) |
+| Camera tabs | The page's tabs (YAML), e.g. `- name: Outside` / `cameras: [front_yard, backyard]`. Empty: Cameras + Doorbell |
+
+Recordings made while someone's home stay on the history page; the timeline only takes what happened while you were
+away or asleep.
 
 ## The patched go2rtc
 

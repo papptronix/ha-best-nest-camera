@@ -161,23 +161,28 @@ class BestNestHistoryCard extends HTMLElement {
     if (!/^[a-z_]+$/.test(cam)) {
       // Opened plainly (the sidebar) after a camera's timeline: all cameras again.
       if (this._fromNav) {
-        this._fromNav = false; this._cam = null; this._picked = false;
-        if (this.$back) this.$back.hidden = true;
+        this._fromNav = false; this._cam = null; this._picked = false; this._openFilters = false;
+        if (this.$filters) this.$filters.hidden = true;   // every camera's history opens with the filter closed
+        this._backVis();
         if (this._days) this._render();
       }
       return;
     }
     this._cam = cam; this._kind = null; this._zone = null; this._picked = false;
     this._fromNav = true;
+    this._openFilters = true;   // a camera's timeline opens with its filter showing (owner 2026-12-06)
     const day = q.get("day"), ev = q.get("event");
     if (day && DAY_RE.test(day)) {
       this._pendingEvent = ev || null;
-      if (this._days && day !== this._day) { this._day = day; this._items = dayCache.get(`${this.c.root}/${day}`) || []; this._loadDay(day, true); }
+      if (this._days && day !== this._day) { this._day = day; this._span = 1; this._collect(); this._loadDay(day, true); }
       else if (!this._days) this._day = day;
     }
-    if (this.$back) this.$back.hidden = false;
+    this._backVis();
     if (this._days) { this._render(); this._openPending(); }
   }
+
+  // Back, to where the camera was opened from; not on a page tab that is just this one camera (the page sets noback).
+  _backVis() { if (this.$back) this.$back.hidden = !this._fromNav || this.hasAttribute("noback"); }
 
   _openPending() {
     const ev = this._pendingEvent;
@@ -320,6 +325,9 @@ class BestNestHistoryCard extends HTMLElement {
             text-overflow: ellipsis; }
       .foot { text-align: center; font-size: 12px; color: var(--secondary-text-color); padding: 10px 0 2px; flex: 0 0 auto; }
       .empty { padding: 36px 16px; text-align: center; font-size: 15px; color: var(--secondary-text-color); }
+      .dh { padding: 16px 8px 4px; font-size: 15px; font-weight: 500; color: var(--primary-text-color); flex: 0 0 auto; }
+      .row.none { cursor: default; }
+      .th.ico { display: flex; align-items: center; justify-content: center; color: var(--secondary-text-color); --mdc-icon-size: 36px; }
     </style>
     <div class="wrap">
       <div class="player" id="player" hidden>
@@ -353,7 +361,7 @@ class BestNestHistoryCard extends HTMLElement {
       $pill: $("pill"), $daybtn: $("daybtn"), $daylabel: $("daylabel"), $menu: $("daymenu"), $filt: $("filt"),
       $filters: $("filters"), $cams: $("cams"), $kinds: $("kinds"), $zones: $("zones"), $list: $("list"),
       $back: $("back"), $livebtn: $("livebtn") });
-    this.$back.hidden = !this._fromNav;
+    this._backVis();
     this.$back.addEventListener("click", () => history.back());
     this.$livebtn.addEventListener("click", () => { this._picked = false; this._render(); });
     this.$daybtn.addEventListener("click", (e) => { e.stopPropagation(); this._menu(this.$menu.hidden); });
@@ -367,9 +375,10 @@ class BestNestHistoryCard extends HTMLElement {
       this._kind = b.dataset.kind || null; this._render(); });
     this.$zones.addEventListener("click", (e) => { const b = e.target.closest("[data-zone]"); if (!b) return;
       this._zone = b.dataset.zone || null; this._render(); });
-    this.$list.addEventListener("click", (e) => { const row = e.target.closest(".row"); if (row) this._open(row.dataset.b); });
+    this.$list.addEventListener("click", (e) => { const row = e.target.closest(".row[data-b]"); if (row) this._open(row.dataset.b); });
+    this.$list.addEventListener("scroll", () => this._onListScroll(), { passive: true });
     this.$list.addEventListener("keydown", (e) => { if (e.key !== "Enter" && e.key !== " ") return;
-      const row = e.target.closest(".row"); if (row) { e.preventDefault(); this._open(row.dataset.b); } });
+      const row = e.target.closest(".row[data-b]"); if (row) { e.preventDefault(); this._open(row.dataset.b); } });
     this.$play.addEventListener("click", () => this._play());
     this.$still.addEventListener("load", () => this.$still.classList.add("ok"));
     this.$video.addEventListener("ended", () => { this.$box.hidden = true; this._nextPart(); });
@@ -527,11 +536,12 @@ class BestNestHistoryCard extends HTMLElement {
     } catch (e) {
       this._days = [];
     }
-    if (!this._day || !this._days.includes(this._day)) this._day = this._days[0] || null;   // (a ?day= that has no folder: the newest)
-    const cached = this._day && dayCache.get(`${this.c.root}/${this._day}`);
-    this._items = cached || [];
+    // The list starts today (as the Nest app: "No events recorded" when nothing was), or at a ?day= that has a folder.
+    if (!this._day || !this._days.includes(this._day)) this._day = this._allDays()[0] || null;
+    this._span = this._span || 1;
+    this._collect();
     this._render();
-    if (this._day) await this._loadDay(this._day, true);
+    for (const d of this._shownDays()) if (this._days.includes(d)) await this._loadDay(d, true);
     // The other days in the background: their counts in the day menu, and switching is instant.
     for (const d of this._days) if (!dayCache.has(`${this.c.root}/${d}`)) { await this._loadDay(d).catch(() => {}); }
   }
@@ -552,7 +562,7 @@ class BestNestHistoryCard extends HTMLElement {
       if (o && !o.nest && i.nest) for (const f of [i.jpg, i.webp]) if (f) signed.delete(`/media/local/${key}/${f}`);
     }
     dayCache.set(key, items);
-    if (day === this._day) { this._items = items; this._render(); this._openPending(); }
+    if (this._shownDays().includes(day)) { this._collect(); this._render(); this._openPending(); }
     return items;
   }
 
@@ -566,13 +576,62 @@ class BestNestHistoryCard extends HTMLElement {
   }
 
   _pickDay(day) {
-    if (day === this._day) return;
-    this._day = day;
+    if (day === this._day && this._span === 1) { this.$list.scrollTop = 0; return; }
+    this._day = day; this._span = 1;   // the list starts at the picked day; older days follow as you scroll
     this._picked = false;
-    this._items = dayCache.get(`${this.c.root}/${day}`) || [];
+    this._collect();
     this._render();
     this.$list.scrollTop = 0;
-    this._loadDay(day, true);
+    if (this._days.includes(day)) this._loadDay(day, true);
+  }
+
+  // ---------- days: one list running from the top day into older ones as you scroll (owner 2026-12-06, the Nest
+  // app's way: "Today" ... "Yesterday" ... instead of one day at a time) ----------
+  _allDays() {
+    const today = ymd(new Date());
+    return [...new Set([today, ...(this._days || [])])].sort().reverse();
+  }
+
+  _shownDays() {
+    const all = this._allDays(), k = Math.max(0, all.indexOf(this._day));
+    return this._day ? all.slice(k, k + (this._span || 1)) : [];
+  }
+
+  _collect() {
+    this._items = this._shownDays().flatMap((d) => dayCache.get(`${this.c.root}/${d}`) || []);
+  }
+
+  _moreDays() {
+    const all = this._allDays(), shown = this._shownDays();
+    return shown.length && all.indexOf(shown[shown.length - 1]) < all.length - 1;
+  }
+
+  // The next older day, when the list is scrolled near its end (or doesn't fill the screen).
+  async _more() {
+    if (this._extending || !this._moreDays()) return;
+    this._extending = true;
+    try {
+      this._span = (this._span || 1) + 1;
+      const shown = this._shownDays(), d = shown[shown.length - 1];
+      if (!dayCache.has(`${this.c.root}/${d}`) && this._days.includes(d)) await this._loadDay(d).catch(() => {});
+      this._collect();
+      this._render();
+    } finally { this._extending = false; }
+  }
+
+  _onListScroll() {
+    this._labelDay();
+    const l = this.$list;
+    if (l.scrollTop + l.clientHeight > l.scrollHeight - 600) this._more();
+  }
+
+  // The day button says which day is at the top of the list.
+  _labelDay() {
+    let d = this._shownDays()[0] || this._day;
+    const top = this.$list.scrollTop + 12;
+    for (const h of this.$list.querySelectorAll(".dh[data-day]")) if (h.offsetTop - this.$list.offsetTop <= top) d = h.dataset.day;
+    this._viewDay = d;
+    this.$daylabel.textContent = d ? this._dayLabel(d) : "Today";
   }
 
   _visible() {
@@ -623,7 +682,7 @@ class BestNestHistoryCard extends HTMLElement {
   _render() {
     if (!this._root || !this._days) return;
     const items = this._items || [];
-    this.$daylabel.textContent = this._day ? this._dayLabel(this._day) : "Today";
+    this._labelDay();
     if (!this.$menu.hidden) this._renderMenu();
     // Filters: only what this day has.
     const order = Object.keys(this.c.cameras);
@@ -648,6 +707,8 @@ class BestNestHistoryCard extends HTMLElement {
       .concat(zones.map((z) => chip("zone", z, this._zoneName(z), this._zone === z, inZone(z)))).join("") : "";
     this.$filt.hidden = cams.length < 2 && groups.length < 2 && zones.length < 2;
     if (this.$filt.hidden) this.$filters.hidden = true;
+    else if (this._openFilters) this.$filters.hidden = false;
+    if (this._days && this._items) this._openFilters = false;
     this._filtOn();
     this._chipsToOn();
     const vis = this._visible();
@@ -664,9 +725,10 @@ class BestNestHistoryCard extends HTMLElement {
   }
 
   _renderMenu() {
-    this.$menu.innerHTML = (this._days || []).map((d) => {
+    this.$menu.innerHTML = this._allDays().map((d) => {
       const c = dayCache.get(`${this.c.root}/${d}`);
-      return `<button class="mi${d === this._day ? " on" : ""}" role="option" aria-selected="${d === this._day}" data-day="${d}">` +
+      const on = d === (this._viewDay || this._day);
+      return `<button class="mi${on ? " on" : ""}" role="option" aria-selected="${on}" data-day="${d}">` +
         `<span>${esc(this._dayLabel(d))}</span><span class="n">${c ? c.length : ""}</span></button>`;
     }).join("") || `<div class="mi">Nothing recorded yet</div>`;
   }
@@ -675,29 +737,39 @@ class BestNestHistoryCard extends HTMLElement {
     const keep = this.$list.scrollTop;
     const scope = this.c.scope ? ` (${this.c.scope})` : "";
     if (!this._day) { this.$list.innerHTML = `<div class="empty">Nothing recorded yet. Camera events show up here as they happen${esc(scope)}.</div>`; return; }
-    if (!vis.length) {
-      this.$list.innerHTML = `<div class="empty">${this._cam && !this._kind && !this._zone
-        ? `Nothing from the ${esc(this._camName(this._cam).toLowerCase())} camera this day${esc(scope)}.`
-        : (this._items || []).length ? "Nothing matches this filter." : `Nothing recorded this day${esc(scope)}.`}</div>`;
-      return;
-    }
+    const filtered = !!(this._kind || this._zone);
     const multi = new Set((this._items || []).map((i) => i.s)).size > 1 && !this._cam;
+    const byDay = new Map();
+    for (const i of vis) { if (!byDay.has(i.day)) byDay.set(i.day, []); byDay.get(i.day).push(i); }
     let h = "";
-    for (const i of vis) {
-      const l2 = [timeOf(i.t), i.missed ? missedText(i) : i.mp4 || i.nest ? dur(i.len) : "no video"];
-      if (multi) l2.unshift(this._camName(i.s));
-      h += `<div class="row${i.base === this._sel ? " sel" : ""}${i.missed ? " missed" : ""}" data-b="${esc(i.base)}" role="button" tabindex="0">` +
-        `<div class="th"><img alt="" decoding="async" data-day="${i.day}" data-f="${esc(i.webp || i.jpg || "")}"></div>` +
-        `<div class="tx"><div class="t1">${esc([title(i), this._zoneLabel(i)].filter(Boolean).join(" · "))}</div>` +
-        `<div class="t2">${esc(l2.join(" · "))}</div></div></div>`;
-    }
-    const n = (this._items || []).length;
-    h += `<div class="foot">${esc([`${n} event${n === 1 ? "" : "s"}`, this.c.scope, `kept ${this.c.keep_days} days`].filter(Boolean).join(" · "))}</div>`;
+    this._shownDays().forEach((d, k) => {
+      // A heading for each day after the first (the day button names the first), as in the Nest app.
+      if (k) h += `<div class="dh" data-day="${d}">${esc(this._dayLabel(d))}</div>`;
+      const rows = byDay.get(d) || [];
+      if (!rows.length) {
+        h += `<div class="row none" data-day="${d}"><div class="th ico"><ha-icon icon="mdi:cancel"></ha-icon></div>` +
+          `<div class="tx"><div class="t1">${filtered ? "No events match the filter" : "No events recorded"}</div></div></div>`;
+        return;
+      }
+      for (const i of rows) {
+        const l2 = [timeOf(i.t), i.missed ? missedText(i) : i.mp4 || i.nest ? dur(i.len) : "no video"];
+        if (multi) l2.unshift(this._camName(i.s));
+        h += `<div class="row${i.base === this._sel ? " sel" : ""}${i.missed ? " missed" : ""}" data-b="${esc(i.base)}" role="button" tabindex="0">` +
+          `<div class="th"><img alt="" decoding="async" data-day="${i.day}" data-f="${esc(i.webp || i.jpg || "")}"></div>` +
+          `<div class="tx"><div class="t1">${esc([title(i), this._zoneLabel(i)].filter(Boolean).join(" · "))}</div>` +
+          `<div class="t2">${esc(l2.join(" · "))}</div></div></div>`;
+      }
+    });
+    if (!this._moreDays())
+      h += `<div class="foot">${esc([this.c.scope && this.c.scope.replace(/^./, (c) => c.toUpperCase()), `kept ${this.c.keep_days} days`].filter(Boolean).join(" · "))}</div>`;
     this.$list.innerHTML = h;
     this.$list.scrollTop = keep;
+    this._labelDay();
     // Pictures: ~15 KB stills / ~30-80 KB moving ones, signed together; the browser loads the ones near the screen first.
     const imgs = [...this.$list.querySelectorAll("img[data-f]")].filter((img) => img.dataset.f);
     imgs.forEach((img, k) => { if (k > 8) img.loading = "lazy"; this._thumb(img); });
+    // A short list (a quiet day, a filter): the next day too, until the screen is full.
+    if (this.$list.scrollHeight <= this.$list.clientHeight + 200 && this._moreDays()) setTimeout(() => this._more(), 0);
   }
 
   async _thumb(img, retry) {
@@ -911,19 +983,221 @@ window.customCards = window.customCards || [];
 window.customCards.push({ type: "best-nest-history-card", name: "Best Nest Camera history",
   description: "Your Nest cameras' recorded events, Nest-app style, with moving thumbnails and a box that follows motion." });
 
-// The sidebar page (the integration registers it): the card filling the page.
+// The sidebar page (the integration registers it). A header (menu button, title) and tabs: the camera tabs (option
+// camera_tabs; default "Cameras" + "Doorbell") show a grid of live cameras with each one's last event, and "History"
+// shows every camera's events. A camera (tapped in the grid, or ?camera=<stream> from anywhere) opens its timeline:
+// live on top, its events below, the filter showing. A tab of one camera opens straight into that camera (owner
+// 2026-12-06: "incorporate the camera view I have today, with the cameras on different tabs").
+// URL: ?tab=<tab slug>|history, ?camera=<stream> (+ the history card's &day=&event=).
+const HISTORY_TAB = "history";
+const KEEP_GRID_MS = 30000;   // a tab's cameras keep playing this long while you look at one camera's timeline
+const slug = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "tab";
+const EVENT_KIND = { camera_person: "Person", camera_motion: "Motion", camera_sound: "Sound", ring: "Doorbell ring", chime: "Doorbell ring" };
+
 class BestNestPanel extends HTMLElement {
+  constructor() {
+    super();
+    this._onLoc = () => this._route();
+  }
+
+  connectedCallback() {
+    window.addEventListener("location-changed", this._onLoc);
+    window.addEventListener("popstate", this._onLoc);
+    if (this._cfg) this._route();
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener("location-changed", this._onLoc);
+    window.removeEventListener("popstate", this._onLoc);
+  }
+
+  set narrow(n) { this._narrow = n; if (this._menuBtn) this._menuBtn.narrow = n; }
+  set panel(p) { this._panel = p; }
+
   set hass(h) {
+    const first = !this._hass;
+    this._hass = h;
+    if (!this._root) this._build();
+    if (this._menuBtn) this._menuBtn.hass = h;
+    if (this._card) this._card.hass = h;
+    for (const c of this._tiles || []) c.card.hass = h;
+    if (this._tiles) this._captions();
+    if (first) {
+      h.connection.sendMessagePromise({ type: "best_nest/config" })
+        .then((r) => { this._cfg = r || {}; }).catch(() => { this._cfg = {}; })
+        .finally(() => { this._tabsRow(); this._route(); });
+    }
+  }
+
+  _build() {
+    const r = this._root = this.attachShadow({ mode: "open" });
+    r.innerHTML = `<style>
+      :host { display: flex; flex-direction: column; height: 100%; background: var(--primary-background-color);
+              color: var(--primary-text-color); }
+      .hdr { flex: 0 0 auto; background: var(--app-header-background-color, var(--primary-color));
+             color: var(--app-header-text-color, var(--text-primary-color, #fff));
+             padding-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px)); }
+      .bar { display: flex; align-items: center; height: var(--header-height, 56px); padding: 0 4px 0 4px; gap: 4px; }
+      .title { font-size: 20px; font-weight: 400; margin-left: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .tabs { display: flex; overflow-x: auto; scrollbar-width: none; padding: 0 8px; }
+      .tabs::-webkit-scrollbar { display: none; }
+      .tab { flex: 0 0 auto; border: 0; background: none; color: inherit; font: inherit; font-size: 14px; font-weight: 500;
+             padding: 12px 16px; cursor: pointer; opacity: .7; border-bottom: 2px solid transparent;
+             -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+      .tab.on { opacity: 1; border-bottom-color: currentColor; }
+      .body { position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+      .body > .behind { position: absolute; top: 0; left: 0; right: 0; visibility: hidden; pointer-events: none; z-index: -1; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 12px;
+              padding: 12px 12px calc(16px + env(safe-area-inset-bottom, 0px)); max-width: 1600px; margin: 0 auto; }
+      .cam { min-width: 0; }
+      .cap { display: flex; align-items: center; gap: 6px; padding: 8px 6px 2px; font-size: 14px;
+             color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .cap b { color: var(--primary-text-color); font-weight: 500; }
+      .cap ha-icon { --mdc-icon-size: 18px; flex: none; }
+      .none { padding: 24px; text-align: center; color: var(--secondary-text-color); }
+    </style>
+    <div class="hdr"><div class="bar"><div id="menu"></div><div class="title">Best Nest Camera</div></div>
+      <div class="tabs" id="tabs" role="tablist"></div></div>
+    <div class="body" id="body"></div>`;
+    this.$tabs = r.getElementById("tabs");
+    this.$body = r.getElementById("body");
+    // HA's own menu button: opens the sidebar on a phone, nothing to show where the sidebar is always there.
+    this._menuBtn = document.createElement("ha-menu-button");
+    this._menuBtn.hass = this._hass; this._menuBtn.narrow = this._narrow;
+    r.getElementById("menu").appendChild(this._menuBtn);
+    this.$tabs.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-tab]");
+      if (b) this._go(`?tab=${b.dataset.tab}`);
+    });
+  }
+
+  _tabs() { return (this._cfg && this._cfg.tabs) || []; }
+
+  _tabsRow() {
+    const tabs = this._tabs().map((t) => ({ id: slug(t.name), name: t.name })).concat([{ id: HISTORY_TAB, name: "History" }]);
+    this.$tabs.innerHTML = tabs.map((t) => `<button class="tab" role="tab" data-tab="${t.id}">${String(t.name).replace(/[<&"]/g, "")}</button>`).join("");
+  }
+
+  _go(search) {
+    history.pushState(null, "", `/${(this._cfg && this._cfg.url_path) || "best-nest"}${search}`);
+    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+  }
+
+  // What the URL asks for: a camera's timeline, the History tab, or a camera tab (the first one by default).
+  _route() {
+    if (!this._cfg || !this._root) return;
+    if (!location.pathname.includes(`/${this._cfg.url_path || "best-nest"}`)) return;
+    const q = new URLSearchParams(location.search), tabs = this._tabs();
+    const cam = (q.get("camera") || "").toLowerCase();
+    let tab = q.get("tab") || "";
+    if (!tab) tab = cam ? (slug((tabs.find((t) => t.cameras.includes(cam)) || {}).name || HISTORY_TAB)) : (tabs[0] ? slug(tabs[0].name) : HISTORY_TAB);
+    const t = tabs.find((x) => slug(x.name) === tab);
+    // A tab of one camera is that camera's timeline, without a Back button.
+    if (t && t.cameras.length === 1 && !cam) {
+      history.replaceState(null, "", `${location.pathname}?tab=${tab}&camera=${t.cameras[0]}`);
+      return this._route();
+    }
+    for (const b of this.$tabs.querySelectorAll(".tab")) b.classList.toggle("on", b.dataset.tab === tab);
+    const on = this.$tabs.querySelector(".tab.on");
+    if (on && (on.offsetLeft < this.$tabs.scrollLeft || on.offsetLeft + on.offsetWidth > this.$tabs.scrollLeft + this.$tabs.clientWidth))
+      this.$tabs.scrollLeft = on.offsetLeft - 8;
+    if (cam || tab === HISTORY_TAB || !t) this._showHistory(!!(t && t.cameras.length === 1 && cam === t.cameras[0]), cam);
+    else this._showGrid(t);
+  }
+
+  // A camera's timeline or History. A camera already playing in the grid is handed over (the same player moves to the
+  // timeline: no second stream). The grid stays in the page, hidden, for KEEP_GRID_MS, so going back finds the other
+  // cameras still playing; after that it's taken out and they stop (owner 2026-12-06: reuse the streams).
+  _showHistory(noback, cam) {
+    const tile = cam && (this._tiles || []).find((t) => t.s === cam);
+    const inner = tile && tile.card._inner;
+    if (inner && inner.video && !window.__camHandoff)
+      window.__camHandoff = { stream: cam, card: inner, parent: inner.parentNode, next: inner.nextSibling, t: Date.now() };
     if (!this._card) {
-      this.style.cssText = "display: block; height: 100%; background: var(--primary-background-color);";
       this._card = document.createElement("best-nest-history-card");
       this._card.setConfig({ fill: true, page: true });
-      this.appendChild(this._card);
     }
-    this._card.hass = h;
+    this._card.toggleAttribute("noback", noback);
+    // Hidden but still laid out where it was (display: none made the players drop and reconnect their streams)
+    for (const n of [...this.$body.children]) if (n !== this._card) n.classList.add("behind");
+    if (this._card.parentNode !== this.$body) this.$body.appendChild(this._card);
+    this._gridTab = null; this._tiles = null;
+    clearTimeout(this._dropTimer);
+    this._dropTimer = setTimeout(() => {
+      for (const n of [...this.$body.children]) if (n !== this._card && n.classList.contains("behind")) n.remove();
+    }, KEEP_GRID_MS);
+    this._card.hass = this._hass;
+    if (this._card._backVis) this._card._backVis();
   }
-  set narrow(n) { this._narrow = n; }
-  set panel(p) { this._panel = p; }
+
+  _showGrid(t) {
+    // The camera cards draw with the WebRTC Camera card, which only dashboards load: load it first (as the timeline's
+    // live view does), else they'd fall back to Home Assistant's plain camera picture.
+    if (!this._rtcDone) {
+      if (!this._rtcP) this._rtcP = loadWebrtcCard(this._hass).finally(() => { this._rtcDone = true; this._route(); });
+      return;
+    }
+    clearTimeout(this._dropTimer);
+    if (this._card && this._card.parentNode) this._card.remove();   // first: a camera on the timeline goes home
+    const show = (grid) => {
+      for (const n of [...this.$body.children]) if (n !== grid) n.remove();   // other tabs' grids stop
+      if (grid.parentNode !== this.$body) this.$body.appendChild(grid);
+      grid.classList.remove("behind");
+    };
+    // Each tab's grid is kept, so coming back finds its cards where they were (a camera handed over to the
+    // timeline goes back into its own place).
+    const kept = (this._grids || (this._grids = {}))[t.name];
+    if (kept) {
+      this._gridTab = t.name; this._tiles = kept.tiles;
+      show(kept.grid);
+      for (const c of this._tiles) c.card.hass = this._hass;
+      this._captions();
+      return;
+    }
+    this._gridTab = t.name;
+    const grid = document.createElement("div");
+    grid.className = "grid";
+    this._tiles = t.cameras.map((cs) => {
+      const wrap = document.createElement("div");
+      wrap.className = "cam";
+      const card = document.createElement("best-nest-camera-card");
+      card.setConfig({ camera: cs, name: (this._cfg.cameras || {})[cs] || cs });
+      card.hass = this._hass;
+      const cap = document.createElement("div");
+      cap.className = "cap";
+      wrap.append(card, cap);
+      grid.appendChild(wrap);
+      return { s: cs, card, cap };
+    });
+    if (!this._tiles.length) grid.innerHTML = `<div class="none">No cameras on this tab.</div>`;
+    this._grids[t.name] = { grid, tiles: this._tiles };
+    show(grid);
+    this.$body.scrollTop = 0;
+    this._captions();
+  }
+
+  // Under each camera: its latest Nest event (person / motion / sound / ring) and when, as on the camera cards.
+  _captions() {
+    const h = this._hass, now = new Date();
+    for (const { s, cap } of this._tiles || []) {
+      let best = null;
+      for (const e of (this._cfg.events || {})[s] || []) {
+        const st = h.states[e];
+        const t = st && Date.parse(st.state);
+        if (t && (!best || t > best.t)) best = { t, type: st.attributes.event_type };
+      }
+      let html;
+      if (!best) html = `<ha-icon icon="mdi:history"></ha-icon>No activity reported yet`;
+      else {
+        const d = new Date(best.t), mins = Math.max(0, Math.round((now - d) / 60000));
+        const ago = mins < 1 ? "just now" : mins < 60 ? `${mins} min ago` : mins < 1440 ? `${Math.round(mins / 60)} h ago` : `${Math.round(mins / 1440)} d ago`;
+        const day = d.toDateString() === now.toDateString() ? "" : ` ${d.toLocaleDateString([], { weekday: "short" })}`;
+        const kind = EVENT_KIND[best.type] || String(best.type || "Event").replace(/^camera_/, "").replace(/^./, (c) => c.toUpperCase());
+        html = `<ha-icon icon="mdi:history"></ha-icon>Last: <b>${kind}</b> · ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}${day} · ${ago}`;
+      }
+      if (cap.__html !== html) { cap.__html = html; cap.innerHTML = html; }
+    }
+  }
 }
 if (!customElements.get("best-nest-panel")) customElements.define("best-nest-panel", BestNestPanel);
 
