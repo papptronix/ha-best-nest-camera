@@ -275,6 +275,9 @@ class BestNestHistoryCard extends HTMLElement {
                display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
                -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); }
       .round.on { background: var(--primary-text-color); color: var(--card-background-color, #fff); }
+      .round.dot { position: relative; }
+      .round.dot::after { content: ""; position: absolute; top: 9px; right: 9px; width: 8px; height: 8px; border-radius: 50%;
+                          background: var(--primary-color, #03a9f4); }
       /* taps on the controls and events never select their text (owner 2026-12-06: tapping a chip highlighted it) */
       button, .row, .bar, .filters, .chips { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
                -webkit-tap-highlight-color: transparent; }
@@ -665,11 +668,14 @@ class BestNestHistoryCard extends HTMLElement {
       .map((z) => this._zoneName(z)).join(", ");
   }
 
-  // The filter button is filled while its chips are open or a filter is on (owner 2026-12-06: it only filled with a
-  // filter on, so from the sidebar it stayed plain while open, unlike a camera's own timeline, which opens filtered).
+  // The filter button is a toggle: filled while its chips are open (owner 2026-12-06: it looked "always selected"
+  // when it also filled for any filter on). Closed with a filter narrowing the list, it shows a dot; a camera's own
+  // page (opened for that camera) doesn't count its camera as a filter.
   _filtOn() {
     const open = !this.$filters.hidden;
-    this.$filt.classList.toggle("on", open || !!(this._cam || this._kind || this._zone));
+    const narrowed = !!(this._kind || this._zone || (this._cam && !this._fromNav));
+    this.$filt.classList.toggle("on", open);
+    this.$filt.classList.toggle("dot", !open && narrowed);
     this.$filt.setAttribute("aria-expanded", String(open));
   }
 
