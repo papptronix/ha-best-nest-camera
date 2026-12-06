@@ -360,7 +360,7 @@ class BestNestHistoryCard extends HTMLElement {
     this.$menu.addEventListener("click", (e) => { const b = e.target.closest("[data-day]"); if (!b) return;
       this._menu(false); this._pickDay(b.dataset.day); });
     r.addEventListener("click", (e) => { if (!this.$menu.hidden && !e.composedPath().includes(this.$menu)) this._menu(false); });
-    this.$filt.addEventListener("click", () => { this.$filters.hidden = !this.$filters.hidden; this._filtOn(); });
+    this.$filt.addEventListener("click", () => { this.$filters.hidden = !this.$filters.hidden; this._filtOn(); this._chipsToOn(); });
     this.$cams.addEventListener("click", (e) => { const b = e.target.closest("[data-cam]"); if (!b) return;
       this._cam = b.dataset.cam || null; this._picked = false; this._render(); });
     this.$kinds.addEventListener("click", (e) => { const b = e.target.closest("[data-kind]"); if (!b) return;
@@ -597,6 +597,20 @@ class BestNestHistoryCard extends HTMLElement {
     this.$filt.setAttribute("aria-expanded", String(open));
   }
 
+  // Each chip row scrolls so its picked chip is in sight (owner 2026-12-06: with every camera listed, a picked camera
+  // near the end sat off-screen, the row showing "All cameras" not lit, so you couldn't tell what was filtered).
+  // Rows have no width while the panel is closed: run again when it opens.
+  _chipsToOn() {
+    if (this.$filters.hidden) return;
+    for (const row of [this.$cams, this.$kinds, this.$zones]) {
+      const on = row.querySelector(".chip.on");
+      if (!on || row.scrollWidth <= row.clientWidth) continue;
+      const left = on.offsetLeft - row.offsetLeft, right = left + on.offsetWidth;
+      if (left < row.scrollLeft || right > row.scrollLeft + row.clientWidth)
+        row.scrollLeft = Math.max(0, left - (row.clientWidth - on.offsetWidth) / 2);
+    }
+  }
+
   _camName(s) { return this.c.cameras[s] || words(s.replace(/_/g, "-")).replace(/^./, (c) => c.toUpperCase()); }
 
   _dayLabel(d) {
@@ -635,6 +649,7 @@ class BestNestHistoryCard extends HTMLElement {
     this.$filt.hidden = cams.length < 2 && groups.length < 2 && zones.length < 2;
     if (this.$filt.hidden) this.$filters.hidden = true;
     this._filtOn();
+    this._chipsToOn();
     const vis = this._visible();
     // On top: an event that was picked; else with one camera picked, that camera live; else the newest event (shown
     // as a picture until Play).
