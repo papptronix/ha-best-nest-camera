@@ -1150,7 +1150,8 @@ class BestNestPanel extends HTMLElement {
   _showHistory(noback, cam) {
     const tile = cam && (this._tiles || []).find((t) => t.s === cam);
     const inner = tile && tile.card._inner;
-    if (inner && inner.video && !window.__camHandoff)
+    // (only one that is showing its picture: a camera still connecting starts afresh there, see goHistory)
+    if (inner && inner.video && inner.__good && !window.__camHandoff)
       window.__camHandoff = { stream: cam, card: inner, parent: inner.parentNode, next: inner.nextSibling, t: Date.now() };
     if (!this._card) {
       this._card = document.createElement("best-nest-history-card");
