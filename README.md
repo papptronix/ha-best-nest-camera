@@ -12,6 +12,8 @@
 **Your Nest cameras. The best integration.** Local event history, a Nest-app-style timeline, smart alerts that play live, and
 streams that keep working, all inside Home Assistant.
 
+*Want more than just a live view of your Nest cameras in Home Assistant? This is the package for you.*
+
 <p align="center"><img src="docs/screens.png" alt="Best Nest Camera on three phones: the doorbell live, a doorbell alert with the AI's description of a delivery, and the recording of that delivery with a box following the driver" width="800"></p>
 
 ## Why Best Nest Camera
