@@ -1050,7 +1050,12 @@ class BestNestPanel extends HTMLElement {
   }
 
   set narrow(n) { this._narrow = n; if (this._menuBtn) this._menuBtn.narrow = n; }
-  set panel(p) { this._panel = p; }
+  // The page's name: the integration's "Title" option (the sidebar shows the same), default "Best Nest Camera"
+  set panel(p) { this._panel = p; this._setTitle(); }
+  _setTitle() {
+    const t = (this._panel && this._panel.config && this._panel.config.title) || "Best Nest Camera";
+    if (this.$title) this.$title.textContent = t;
+  }
 
   set hass(h) {
     const first = !this._hass;
@@ -1095,11 +1100,12 @@ class BestNestPanel extends HTMLElement {
       .cap ha-icon { --mdc-icon-size: 18px; flex: none; }
       .none { padding: 24px; text-align: center; color: var(--secondary-text-color); }
     </style>
-    <div class="hdr"><div class="bar"><div id="menu"></div><div class="title">Best Nest Camera</div></div>
+    <div class="hdr"><div class="bar"><div id="menu"></div><div class="title" id="title"></div></div>
       <div class="tabs" id="tabs" role="tablist"></div></div>
     <div class="body" id="body"></div>`;
     this.$tabs = r.getElementById("tabs");
     this.$body = r.getElementById("body");
+    this.$title = r.getElementById("title"); this._setTitle();
     // HA's own menu button: opens the sidebar on a phone, nothing to show where the sidebar is always there.
     this._menuBtn = document.createElement("ha-menu-button");
     this._menuBtn.hass = this._hass; this._menuBtn.narrow = this._narrow;

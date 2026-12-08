@@ -16,6 +16,7 @@
         "title": "Best Nest Camera options",
         "description": "AI captions: pick an AI task (set up an AI provider such as OpenAI, Anthropic or Google Gemini first) and person and doorbell events on the timeline get a one-line description of the picture. The picture is sent to that provider. Leave empty for no captions.",
         "data": {
+          "title": "Title",
           "ai_task_entity": "AI task for captions (optional)",
           "alert_views": "Alert views",
           "known_vehicles": "Your cars",
@@ -27,6 +28,7 @@
           "record_never": "Never record"
         },
         "data_description": {
+          "title": "The page's name in the sidebar and at the top of the page. Empty: \"Best Nest Camera\".",
           "alert_views": "How many recent alerts keep their live view and recording (they go round).",
           "known_vehicles": "Optional, for the AI: the household's cars and whose they are, e.g. \"Sam's black SUV, Alex's grey hatchback\" (or an input_text entity holding that). The AI names a matching car after its owner; it never names people.",
           "rules": "Optional (YAML): which camera alerts when. See the README's \"Alert rules\".",

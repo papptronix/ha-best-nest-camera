@@ -12,7 +12,7 @@ from homeassistant.helpers.selector import (EntitySelector, EntitySelectorConfig
                                             SelectSelectorMode, TextSelector, TextSelectorConfig)
 
 from .const import (CONF_AI_TASK, CONF_CARS, CONF_REC_ALWAYS, CONF_REC_NEVER, CONF_RULES, CONF_SECURITY, CONF_SLOTS,
-                    CONF_TABS, DOMAIN, SLOTS)
+                    CONF_TABS, CONF_TITLE, DEFAULT_TITLE, DOMAIN, SLOTS)
 from .presets import PRESETS, build
 from .rules import validate
 
@@ -38,6 +38,10 @@ class BestNestOptions(OptionsFlow):
         if user_input is not None:
             start = user_input.pop("start_from", "keep")
             data = {k: v for k, v in user_input.items() if v}
+            if str(data.get(CONF_TITLE, "")).strip() in ("", DEFAULT_TITLE):
+                data.pop(CONF_TITLE, None)   # the default name: nothing to keep
+            elif CONF_TITLE in data:
+                data[CONF_TITLE] = data[CONF_TITLE].strip()
             if CONF_SLOTS in data:
                 data[CONF_SLOTS] = int(data[CONF_SLOTS])
             if start in PRESETS:
@@ -54,6 +58,8 @@ class BestNestOptions(OptionsFlow):
             options=[SelectOptionDict(value=k, label=v) for k, v in sorted(cams.items(), key=lambda kv: kv[1].lower())],
             multiple=True, mode=SelectSelectorMode.LIST))
         schema = vol.Schema({
+            vol.Optional(CONF_TITLE, description={"suggested_value": self.config_entry.options.get(CONF_TITLE) or DEFAULT_TITLE}):
+                TextSelector(),
             vol.Optional(CONF_REC_ALWAYS, description={"suggested_value": self.config_entry.options.get(CONF_REC_ALWAYS)}): pick,
             vol.Optional(CONF_REC_NEVER, description={"suggested_value": self.config_entry.options.get(CONF_REC_NEVER)}): pick,
             vol.Optional(CONF_AI_TASK, description={"suggested_value": self.config_entry.options.get(CONF_AI_TASK)}):

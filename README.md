@@ -314,6 +314,7 @@ with everything on it built from the data above (the map card does the same on a
 
 | Option | What it does |
 |---|---|
+| Title | The page's name in the sidebar and at the top of the page (default "Best Nest Camera") |
 | AI task | For alert descriptions and timeline captions. The picture is sent to that AI provider |
 | Alert views | How many recent alerts keep their live view and recording (default 10) |
 | Record also while someone is home | Cameras whose events are recorded all the time, e.g. the outside ones. The others follow the add-on's `record` |

@@ -24,8 +24,8 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.loader import async_get_integration
 
-from .const import (CARD, CONF_AI_TASK, CONF_REC_ALWAYS, CONF_REC_NEVER, CONF_RULES, CONF_SECURITY, CONF_TABS, DOMAIN,
-                    PANEL_URL, ROOT, URL_BASE)
+from .const import (CARD, CONF_AI_TASK, CONF_REC_ALWAYS, CONF_REC_NEVER, CONF_RULES, CONF_SECURITY, CONF_TABS, CONF_TITLE,
+                    DEFAULT_TITLE, DOMAIN, PANEL_URL, ROOT, URL_BASE)
 from .alerts import async_setup_alerts, async_setup_picture, async_setup_tools
 from .rules import Security, async_setup_rule_services, validate
 from .timeline import Timeline
@@ -85,9 +85,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await watches.async_load()
     data["watches"] = watches
     entry.async_on_unload(watches.unload)
+    # The page's name (option "title"): in the sidebar and in the page's header
+    title = str(entry.options.get(CONF_TITLE) or "").strip() or DEFAULT_TITLE
     await panel_custom.async_register_panel(
         hass, webcomponent_name="best-nest-panel", frontend_url_path=PANEL_URL, module_url=url,
-        sidebar_title="Best Nest Camera", sidebar_icon="mdi:cctv", require_admin=False, config={})
+        sidebar_title=title, sidebar_icon="mdi:cctv", require_admin=False, config={"title": title})
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
