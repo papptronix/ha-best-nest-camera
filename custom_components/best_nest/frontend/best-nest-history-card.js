@@ -106,6 +106,16 @@ function missedOf(it) {
 }
 const missedText = (it) => (it.kinds.includes("person") || it.kinds.includes("ring") ? "gone before recording" : "nothing moving by then");
 
+// A light tap from the phone (the Home Assistant app plays it; nothing happens in a browser), as Home Assistant's own
+// controls do: "selection" for picking a tab, chip or day, "light" for opening something.
+const buzz = (kind) => window.dispatchEvent(new CustomEvent("haptic", { detail: kind || "light" }));
+// What an event was, for its badge: the first kind it has, by priority.
+const BADGE = { ring: ["mdi:bell", "#ff9f0a"], person: ["mdi:account", "#0a84ff"], open: ["mdi:door-open", "#30d158"],
+                unlock: ["mdi:lock-open-variant", "#30d158"], motion: ["mdi:run", "#64d2ff"], sound: ["mdi:waveform", "#bf5af2"],
+                test: ["mdi:flask-outline", "#8e8e93"] };
+const badge = (it) => { const k = PRIORITY.find((x) => it.kinds.includes(x)); const b = k && BADGE[k];
+  return b ? `<span class="kb" style="background:${b[1]}"><ha-icon icon="${b[0]}"></ha-icon></span>` : ""; };
+
 function title(it) {
   const door = it.doors[0] || "Door";
   const name = { ring: "Doorbell", person: "Person", open: `${door} opened`, unlock: `${door} unlocked`,
@@ -226,10 +236,16 @@ class BestNestHistoryCard extends HTMLElement {
       button { font: inherit; color: inherit; }
       ha-icon { --mdc-icon-size: 20px; display: inline-flex; }
 
-      .player { padding: 8px 12px 0; flex: 0 0 auto; }
+      .player { position: relative; padding: 8px 12px 0; flex: 0 0 auto; }
+      /* the picture's own colours glow softly behind it (a blurred copy of the camera's latest picture or the event's) */
+      .player::before { content: ""; position: absolute; inset: 8px 12px -36px; border-radius: 30px; pointer-events: none;
+                        background: var(--glow, none) center / cover no-repeat; filter: blur(38px) saturate(1.7); opacity: .45;
+                        transition: opacity .6s ease; }
+      :host([dark]) .player::before { opacity: .75; }
+      .player.noglow::before { opacity: 0; }
       .player[hidden] { display: none; }
       /* the camera card inside takes the frame's rounding (a theme's 28 px card corners showed black inside it) */
-      .frame { position: relative; background: #000; border-radius: 18px; overflow: hidden; aspect-ratio: 16 / 9;
+      .frame { position: relative; z-index: 1; background: #000; border-radius: 18px; overflow: hidden; aspect-ratio: 16 / 9;
                --ha-card-border-radius: 18px;
                max-height: 42vh; margin: 0 auto; }
       .frame.portrait { aspect-ratio: 3 / 4; }
@@ -306,7 +322,7 @@ class BestNestHistoryCard extends HTMLElement {
       .chip.zero:not(.on) { opacity: .6; }
 
       .list { flex: 1 1 auto; overflow-y: auto; padding: 4px 12px 16px; min-height: 120px; -webkit-overflow-scrolling: touch;
-              overscroll-behavior: contain; display: flex; flex-direction: column; gap: 6px; }
+              overscroll-behavior: contain; display: flex; flex-direction: column; gap: 0; }
       :host(:not([fill])) .list { overflow: visible; }
       /* pull to refresh: a gold ring that follows the finger, then spins while the day reloads */
       .ptr { height: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; flex: none; }
@@ -315,22 +331,34 @@ class BestNestHistoryCard extends HTMLElement {
                   border-top-color: var(--primary-color, #c8922a); transform: rotate(calc(var(--pull, 0) * 300deg)); opacity: var(--pullo, 0); }
       .ptr.go .ptr-spin { opacity: 1; animation: ptrspin .8s linear infinite; }
       @keyframes ptrspin { to { transform: rotate(360deg); } }
-      .row { display: flex; align-items: center; gap: 16px; padding: 9px; border-radius: 20px; background: var(--bg);
+      /* each day's events are one rounded block with thin lines between them, as in the iPhone's Settings */
+      .row { display: flex; align-items: center; gap: 14px; padding: 10px 12px; border-radius: 0; background: var(--bg);
              cursor: pointer; outline: none; flex: 0 0 auto; -webkit-tap-highlight-color: transparent;
              -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); transition: background .15s; }
       .row:focus-visible { box-shadow: inset 0 0 0 2px var(--primary-text-color); }
-      .row.sel { background: var(--bg-sel); }
+      .row + .row { box-shadow: inset 0 .5px 0 rgba(127,127,127,.28); }
+      .list > .row:first-child, .ptr + .row, .dh + .row { border-top-left-radius: 18px; border-top-right-radius: 18px; }
+      .row:has(+ .dh), .row:has(+ .foot), .row:last-child { border-bottom-left-radius: 18px; border-bottom-right-radius: 18px; }
+      .row.sel { background: color-mix(in srgb, var(--primary-color, #03a9f4) 16%, var(--bg-sel)); }
       .row.missed:not(.sel) .th, .row.missed:not(.sel) .tx { opacity: .55; }
-      .th { flex: 0 0 80px; width: 80px; height: 80px; border-radius: 16px; overflow: hidden; background: rgba(127,127,127,.18); }
-      .th img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .2s; }
+      .th { position: relative; flex: 0 0 66px; width: 66px; height: 66px; border-radius: 13px; background: rgba(127,127,127,.18); }
+      .th img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .2s; border-radius: 13px; }
+      /* what it was: a small coloured badge on the picture */
+      .kb { position: absolute; right: -5px; bottom: -5px; width: 22px; height: 22px; border-radius: 50%; display: flex;
+            align-items: center; justify-content: center; color: #fff; --mdc-icon-size: 13px;
+            box-shadow: 0 0 0 2.5px var(--card-background-color, #fff); }
+      :host([dark]) .kb { box-shadow: 0 0 0 2.5px #232428; }
       .th img.ok { opacity: 1; }
       .tx { min-width: 0; }
-      .t1 { font-size: 17px; color: var(--primary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .t2 { margin-top: 4px; font-size: 15px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden;
+      .t1 { font-size: 16px; font-weight: 600; letter-spacing: -.01em; color: var(--primary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .t2 { margin-top: 3px; font-size: 14px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden;
             text-overflow: ellipsis; }
       .foot { text-align: center; font-size: 12px; color: var(--secondary-text-color); padding: 10px 0 2px; flex: 0 0 auto; }
       .empty { padding: 36px 16px; text-align: center; font-size: 15px; color: var(--secondary-text-color); }
-      .dh { padding: 16px 8px 4px; font-size: 15px; font-weight: 500; color: var(--primary-text-color); flex: 0 0 auto; }
+      .dh { padding: 18px 10px 7px; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em;
+            color: var(--secondary-text-color); flex: 0 0 auto; }
+      /* on the page the day stays at the top while you scroll through it */
+      :host([fill]) .dh { position: sticky; top: -4px; z-index: 3; background: linear-gradient(var(--primary-background-color) 75%, transparent); }
       .row.none { cursor: default; }
       .th.ico { display: flex; align-items: center; justify-content: center; color: var(--secondary-text-color); --mdc-icon-size: 36px; }
 
@@ -338,10 +366,9 @@ class BestNestHistoryCard extends HTMLElement {
          first time; buttons, chips and events press in a little; the filters and the day menu drop in; the event
          playing glows softly; a recording fades in over its picture. */
       .row, .dh { --e: cubic-bezier(.2,.8,.2,1); }
-      .row { transition: background .2s, box-shadow .3s, transform .15s; }
-      .row:not(.none):active { transform: scale(.985); }
-      .row.sel { box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary-color, #03a9f4) 40%, transparent),
-                             0 6px 20px color-mix(in srgb, var(--primary-color, #03a9f4) 12%, transparent); }
+      .row { transition: background .2s; }
+      .row:not(.none):active { background: var(--bg-sel); }
+
       .row.in, .dh.in { animation: bnRise .32s var(--e) backwards; }
       .chip, .round, .daybtn, .mi, .livebtn { transition: background .2s, color .2s, transform .15s; }
       .chip:active, .round:active, .daybtn:active { transform: scale(.94); }
@@ -409,7 +436,8 @@ class BestNestHistoryCard extends HTMLElement {
       this._kind = b.dataset.kind || null; this._render(); });
     this.$zones.addEventListener("click", (e) => { const b = e.target.closest("[data-zone]"); if (!b) return;
       this._zone = b.dataset.zone || null; this._render(); });
-    this.$list.addEventListener("click", (e) => { const row = e.target.closest(".row[data-b]"); if (row) this._open(row.dataset.b); });
+    this.$list.addEventListener("click", (e) => { const row = e.target.closest(".row[data-b]"); if (row) { buzz(); this._open(row.dataset.b); } });
+    r.addEventListener("click", (e) => { const b = e.target.closest(".chip, .mi, .round, .daybtn, .livebtn, .play, #back"); if (b) buzz(b.matches(".chip, .mi") ? "selection" : "light"); });
     this.$list.addEventListener("scroll", () => this._onListScroll(), { passive: true });
     this.$list.addEventListener("keydown", (e) => { if (e.key !== "Enter" && e.key !== " ") return;
       const row = e.target.closest(".row[data-b]"); if (row) { e.preventDefault(); this._open(row.dataset.b); } });
@@ -810,7 +838,7 @@ class BestNestHistoryCard extends HTMLElement {
         const l2 = [timeOf(i.t), i.missed ? missedText(i) : i.mp4 || i.nest ? dur(i.len) : "no video"];
         if (multi) l2.unshift(this._camName(i.s));
         h += `<div class="row${i.base === this._sel ? " sel" : ""}${i.missed ? " missed" : ""}" data-b="${esc(i.base)}" role="button" tabindex="0">` +
-          `<div class="th"><img alt="" decoding="async" data-day="${i.day}" data-f="${esc(i.webp || i.jpg || "")}"></div>` +
+          `<div class="th"><img alt="" decoding="async" data-day="${i.day}" data-f="${esc(i.webp || i.jpg || "")}">${badge(i)}</div>` +
           `<div class="tx"><div class="t1">${esc([title(i), this._zoneLabel(i)].filter(Boolean).join(" · "))}</div>` +
           `<div class="t2">${esc(l2.join(" · "))}</div></div></div>`;
       }
@@ -872,8 +900,19 @@ class BestNestHistoryCard extends HTMLElement {
     this.$still.hidden = false;
     if (i.jpg) {
       const url = await this._sign(i.day, i.jpg).catch(() => "");
-      if (url && this._cur === i) this.$still.src = url;
+      if (url && this._cur === i) { this.$still.src = url; this._glow(url); }
     }
+  }
+
+  // The glow behind the player: the picture it shows (the camera's latest, or the event's).
+  _glow(url) {
+    if (!this.$player) return;
+    if (url) this.$player.style.setProperty("--glow", `url("${String(url).replace(/"/g, "%22")}")`);
+    this.$player.classList.toggle("noglow", !url);
+  }
+  _snapUrl(s) {
+    const st = this._hass && this._hass.states[`camera.bestnest_${s}_snapshot`];
+    return st && st.attributes.entity_picture ? `${st.attributes.entity_picture}&v=${st.attributes.snapshot_time || 0}` : "";
   }
 
   async _open(base) {
@@ -992,6 +1031,7 @@ class BestNestHistoryCard extends HTMLElement {
     this.$player.hidden = false;
     this.$frame.classList.toggle("portrait", /doorbell/.test(s));
     this.$pill.textContent = "";
+    this._glow(this._snapUrl(s));
     let el;
     if (ho && ho.card) {
       window.__camHandoff = null;
@@ -1110,6 +1150,7 @@ class BestNestPanel extends HTMLElement {
     const first = !this._hass;
     this._hass = h;
     if (!this._root) this._build();
+    this.toggleAttribute("dark", !!(h.themes && h.themes.darkMode));
     if (this._menuBtn) this._menuBtn.hass = h;
     if (this._card) this._card.hass = h;
     for (const c of this._tiles || []) c.card.hass = h;
@@ -1126,28 +1167,35 @@ class BestNestPanel extends HTMLElement {
     r.innerHTML = `<style>
       :host { display: flex; flex-direction: column; height: 100%; background: var(--primary-background-color);
               color: var(--primary-text-color); }
-      .hdr { flex: 0 0 auto; background: var(--app-header-background-color, var(--primary-color));
-             color: var(--app-header-text-color, var(--text-primary-color, #fff)); }
+      /* the header is part of the page, as in the iPhone's own apps (no coloured bar) */
+      .hdr { flex: 0 0 auto; background: var(--primary-background-color); color: var(--primary-text-color); }
       /* no safe-area padding here: Home Assistant already puts a custom panel below the status bar (owner 2026-12-06:
          a second status bar's worth of blank space above the header on the iPhone) */
       .bar { display: flex; align-items: center; height: var(--header-height, 56px); padding: 0 4px 0 4px; gap: 4px; }
-      .title { font-size: 20px; font-weight: 400; margin-left: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .tabs { position: relative; display: flex; overflow-x: auto; scrollbar-width: none; padding: 0 8px; }
+      .title { font-size: 22px; font-weight: 700; letter-spacing: -.02em; margin-left: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      /* the tabs: one rounded bar with a raised pill on the open tab, which slides to the tab you pick */
+      .tabs { position: relative; display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; margin: 0 12px 10px; padding: 3px;
+              border-radius: 11px; background: rgba(127,127,127,.16); }
       .tabs::-webkit-scrollbar { display: none; }
-      .tab { flex: 0 0 auto; border: 0; background: none; color: inherit; font: inherit; font-size: 14px; font-weight: 500;
-             padding: 12px 16px; cursor: pointer; opacity: .7; border-bottom: 2px solid transparent;
+      .tab { position: relative; z-index: 1; flex: 1 0 auto; border: 0; background: none; color: inherit; font: inherit; font-size: 13.5px;
+             font-weight: 600; padding: 7px 14px; border-radius: 8px; cursor: pointer; opacity: .75;
              -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; transition: opacity .2s; }
       .tab.on { opacity: 1; }
       .tab:active { opacity: .45; }
       /* the tab underline slides to the tab you pick */
-      .ink { position: absolute; left: 0; bottom: 0; height: 2px; width: 0; border-radius: 2px 2px 0 0; background: currentColor;
+      .ink { position: absolute; left: 0; top: 3px; bottom: 3px; width: 0; border-radius: 8px; background: var(--card-background-color, #fff);
+             box-shadow: 0 1px 3px rgba(0,0,0,.12), 0 1px 1px rgba(0,0,0,.06);
              pointer-events: none; transition: transform .3s cubic-bezier(.2,.8,.2,1), width .3s cubic-bezier(.2,.8,.2,1); }
       .ink.now { transition: none; }
+      :host([dark]) .ink { background: rgba(255,255,255,.17); box-shadow: 0 1px 4px rgba(0,0,0,.3); }
       .body { position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
       .body > .behind { position: absolute; top: 0; left: 0; right: 0; visibility: hidden; pointer-events: none; z-index: -1; }
-      .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 12px;
-              padding: 12px 12px calc(16px + env(safe-area-inset-bottom, 0px)); max-width: 1600px; margin: 0 auto; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 18px;
+              padding: 6px 12px calc(16px + env(safe-area-inset-bottom, 0px)); max-width: 1600px; margin: 0 auto; }
       .cam { min-width: 0; }
+      .cam > best-nest-camera-card { border-radius: 22px; overflow: hidden; --ha-card-border-radius: 22px;
+             box-shadow: 0 10px 30px rgba(0,0,0,.16); }
+      :host([dark]) .cam > best-nest-camera-card { box-shadow: 0 12px 32px rgba(0,0,0,.4); }
       .cap { display: flex; align-items: center; gap: 6px; padding: 8px 6px 2px; font-size: 14px;
              color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .cap b { color: var(--primary-text-color); font-weight: 500; }
@@ -1173,6 +1221,7 @@ class BestNestPanel extends HTMLElement {
     r.getElementById("menu").appendChild(this._menuBtn);
     this.$tabs.addEventListener("click", (e) => {
       const b = e.target.closest("[data-tab]");
+      if (b && !b.classList.contains("on")) buzz("selection");
       if (b) this._go(`?tab=${b.dataset.tab}`);
     });
   }
