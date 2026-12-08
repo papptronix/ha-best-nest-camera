@@ -363,7 +363,12 @@ class BestNestHistoryCard extends HTMLElement {
       .dh { padding: 18px 10px 7px; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em;
             color: var(--secondary-text-color); flex: 0 0 auto; }
       /* on the page the day stays at the top while you scroll through it */
-      :host([fill]) .dh { position: sticky; top: -4px; z-index: 3; background: linear-gradient(var(--primary-background-color) 75%, transparent); }
+      /* No box of its own (owner 2026-12-08: the page-coloured one was a dark block over the picture's glow): only while
+         events scroll under it, a frosted band across the whole width. */
+      :host([fill]) .dh { position: sticky; top: -4px; z-index: 3; margin: 0 -12px; padding-left: 22px; padding-right: 22px;
+                          transition: background-color .2s ease; }
+      :host([fill]) .dh.stuck { background-color: color-mix(in srgb, var(--primary-background-color) 72%, transparent);
+                                -webkit-backdrop-filter: blur(20px) saturate(1.5); backdrop-filter: blur(20px) saturate(1.5); }
       .row.none { cursor: default; }
       .th.ico { display: flex; align-items: center; justify-content: center; color: var(--secondary-text-color); --mdc-icon-size: 36px; }
 
@@ -700,7 +705,11 @@ class BestNestHistoryCard extends HTMLElement {
   _labelDay() {
     let d = this._shownDays()[0] || this._day;
     const top = this.$list.scrollTop + 12;
-    for (const h of this.$list.querySelectorAll(".dh[data-day]")) if (h.offsetTop - this.$list.offsetTop <= top) d = h.dataset.day;
+    let cur = null;
+    for (const h of this.$list.querySelectorAll(".dh[data-day]")) if (h.offsetTop - this.$list.offsetTop <= top) { d = h.dataset.day; cur = h; }
+    // the day at the top has its band only while events pass under it (the list scrolled)
+    for (const h of this.$list.querySelectorAll(".dh.stuck")) if (h !== cur) h.classList.remove("stuck");
+    if (cur) cur.classList.toggle("stuck", this.$list.scrollTop > 2);
     this._viewDay = d;
     this.$daylabel.textContent = d ? this._dayLabel(d) : "Today";
   }
