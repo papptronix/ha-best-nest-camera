@@ -333,6 +333,30 @@ class BestNestHistoryCard extends HTMLElement {
       .dh { padding: 16px 8px 4px; font-size: 15px; font-weight: 500; color: var(--primary-text-color); flex: 0 0 auto; }
       .row.none { cursor: default; }
       .th.ico { display: flex; align-items: center; justify-content: center; color: var(--secondary-text-color); --mdc-icon-size: 36px; }
+
+      /* Motion: short and soft, as on the iPhone (none with Reduce Motion). New events slide in, one after another the
+         first time; buttons, chips and events press in a little; the filters and the day menu drop in; the event
+         playing glows softly; a recording fades in over its picture. */
+      .row, .dh { --e: cubic-bezier(.2,.8,.2,1); }
+      .row { transition: background .2s, box-shadow .3s, transform .15s; }
+      .row:not(.none):active { transform: scale(.985); }
+      .row.sel { box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary-color, #03a9f4) 40%, transparent),
+                             0 6px 20px color-mix(in srgb, var(--primary-color, #03a9f4) 12%, transparent); }
+      .row.in, .dh.in { animation: bnRise .32s var(--e) backwards; }
+      .chip, .round, .daybtn, .mi, .livebtn { transition: background .2s, color .2s, transform .15s; }
+      .chip:active, .round:active, .daybtn:active { transform: scale(.94); }
+      .mi:active { background: rgba(127,127,127,.22); }
+      .play { transition: transform .15s, background .2s; }
+      .play:active { transform: translate(-50%, -50%) scale(.9); }
+      .filters:not([hidden]) { animation: bnDrop .22s cubic-bezier(.2,.8,.2,1); }
+      .menu:not([hidden]) { animation: bnMenu .2s cubic-bezier(.2,.8,.2,1); transform-origin: 24px 0; }
+      .frame video:not([hidden]) { animation: bnFade .3s ease; }
+      .th img { transition: opacity .3s; }
+      @keyframes bnRise { from { opacity: 0; transform: translateY(10px); } }
+      @keyframes bnDrop { from { opacity: 0; transform: translateY(-6px); } }
+      @keyframes bnMenu { from { opacity: 0; transform: scale(.94) translateY(-4px); } }
+      @keyframes bnFade { from { opacity: 0; } }
+      @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
     </style>
     <div class="wrap">
       <div class="player" id="player" hidden>
@@ -798,6 +822,19 @@ class BestNestHistoryCard extends HTMLElement {
       h += `<div class="foot">${esc([this.c.scope && this.c.scope.replace(/^./, (c) => c.toUpperCase()), `kept ${this.c.keep_days} days`].filter(Boolean).join(" · "))}</div>`;
     this.$list.innerHTML = h;
     this.$list.scrollTop = keep;
+    // New events (and day headings) slide in, one after another; ones already shown stay still when the list redraws.
+    // The list often redraws a few times as it loads: a row still sliding in carries on from where it was.
+    const seen = this._seenRows || (this._seenRows = new Map()), now = performance.now();
+    let k = 0;
+    for (const el of this.$list.querySelectorAll(".row[data-b], .dh")) {
+      const key = el.dataset.b || `day ${el.dataset.day}`;
+      let s = seen.get(key);
+      if (!s) seen.set(key, s = { t: now, d: Math.min(k++, 10) * 35 });
+      const late = now - s.t;
+      if (late > s.d + 340) continue;
+      el.style.animationDelay = `${s.d - late}ms`;
+      el.classList.add("in");
+    }
     this._labelDay();
     // Pictures: ~15 KB stills / ~30-80 KB moving ones, signed together; the browser loads the ones near the screen first.
     const imgs = [...this.$list.querySelectorAll("img[data-f]")].filter((img) => img.dataset.f);
@@ -1028,7 +1065,19 @@ window.customCards.push({ type: "best-nest-history-card", name: "Best Nest Camer
 // 2026-12-06: "incorporate the camera view I have today, with the cameras on different tabs").
 // URL: ?tab=<tab slug>|history, ?camera=<stream> (+ the history card's &day=&event=).
 const HISTORY_TAB = "history";
-const KEEP_GRID_MS = 30000;   // a tab's cameras keep playing this long while you look at one camera's timeline
+const KEEP_GRID_MS = 30000;
+// Motion: short and soft, as on the iPhone; none at all with the system's Reduce Motion.
+const EASE = "cubic-bezier(.2,.8,.2,1)";
+const calm = () => !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+// Moves el from where `from` was to where it is now (`to`), as one smooth grow or shrink. No fill: nothing stays on it.
+function grow(el, from, to) {
+  if (!from || !to || !from.width || !to.width || !el.animate) return false;
+  const dx = from.left - to.left, dy = from.top - to.top, sx = from.width / to.width, sy = from.height / to.height;
+  if (Math.abs(dx) < 2 && Math.abs(dy) < 2 && Math.abs(sx - 1) < .02) return false;
+  el.animate([{ transformOrigin: "0 0", transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})` },
+              { transformOrigin: "0 0", transform: "none" }], { duration: 340, easing: EASE });
+  return true;
+}   // a tab's cameras keep playing this long while you look at one camera's timeline
 const slug = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "tab";
 const EVENT_KIND = { camera_person: "Person", camera_motion: "Motion", camera_sound: "Sound", ring: "Doorbell", chime: "Doorbell" };
 
@@ -1083,12 +1132,17 @@ class BestNestPanel extends HTMLElement {
          a second status bar's worth of blank space above the header on the iPhone) */
       .bar { display: flex; align-items: center; height: var(--header-height, 56px); padding: 0 4px 0 4px; gap: 4px; }
       .title { font-size: 20px; font-weight: 400; margin-left: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .tabs { display: flex; overflow-x: auto; scrollbar-width: none; padding: 0 8px; }
+      .tabs { position: relative; display: flex; overflow-x: auto; scrollbar-width: none; padding: 0 8px; }
       .tabs::-webkit-scrollbar { display: none; }
       .tab { flex: 0 0 auto; border: 0; background: none; color: inherit; font: inherit; font-size: 14px; font-weight: 500;
              padding: 12px 16px; cursor: pointer; opacity: .7; border-bottom: 2px solid transparent;
-             -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
-      .tab.on { opacity: 1; border-bottom-color: currentColor; }
+             -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; transition: opacity .2s; }
+      .tab.on { opacity: 1; }
+      .tab:active { opacity: .45; }
+      /* the tab underline slides to the tab you pick */
+      .ink { position: absolute; left: 0; bottom: 0; height: 2px; width: 0; border-radius: 2px 2px 0 0; background: currentColor;
+             pointer-events: none; transition: transform .3s cubic-bezier(.2,.8,.2,1), width .3s cubic-bezier(.2,.8,.2,1); }
+      .ink.now { transition: none; }
       .body { position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
       .body > .behind { position: absolute; top: 0; left: 0; right: 0; visibility: hidden; pointer-events: none; z-index: -1; }
       .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 12px;
@@ -1099,6 +1153,13 @@ class BestNestPanel extends HTMLElement {
       .cap b { color: var(--primary-text-color); font-weight: 500; }
       .cap ha-icon { --mdc-icon-size: 18px; flex: none; }
       .none { padding: 24px; text-align: center; color: var(--secondary-text-color); }
+      /* a tab's cameras rise in one after another; back from a camera, the others fade in (fill "backwards" only: no
+         transform stays on a camera afterwards, which would break the iPhone zoom layer's fixed position) */
+      .grid.enter > .cam { animation: bnRise .32s cubic-bezier(.2,.8,.2,1) backwards; animation-delay: calc(var(--i, 0) * 45ms); }
+      .grid.back > .cam:not(.open) { animation: bnFade .25s ease backwards; }
+      @keyframes bnRise { from { opacity: 0; transform: translateY(10px); } }
+      @keyframes bnFade { from { opacity: 0; } }
+      @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
     </style>
     <div class="hdr"><div class="bar"><div id="menu"></div><div class="title" id="title"></div></div>
       <div class="tabs" id="tabs" role="tablist"></div></div>
@@ -1120,7 +1181,18 @@ class BestNestPanel extends HTMLElement {
 
   _tabsRow() {
     const tabs = this._tabs().map((t) => ({ id: slug(t.name), name: t.name })).concat([{ id: HISTORY_TAB, name: "History" }]);
-    this.$tabs.innerHTML = tabs.map((t) => `<button class="tab" role="tab" data-tab="${t.id}">${String(t.name).replace(/[<&"]/g, "")}</button>`).join("");
+    this.$tabs.innerHTML = tabs.map((t) => `<button class="tab" role="tab" data-tab="${t.id}">${String(t.name).replace(/[<&"]/g, "")}</button>`).join("") +
+      `<div class="ink now" aria-hidden="true"></div>`;
+  }
+
+  // The underline under the open tab: slides there (the first time it's just put there).
+  _ink() {
+    const ink = this.$tabs.querySelector(".ink"), on = this.$tabs.querySelector(".tab.on");
+    if (!ink) return;
+    if (!on || !on.offsetWidth) { ink.style.width = "0"; return; }
+    ink.style.width = `${on.offsetWidth}px`;
+    ink.style.transform = `translateX(${on.offsetLeft}px)`;
+    if (ink.classList.contains("now")) requestAnimationFrame(() => requestAnimationFrame(() => ink.classList.remove("now")));
   }
 
   _go(search) {
@@ -1143,6 +1215,7 @@ class BestNestPanel extends HTMLElement {
       return this._route();
     }
     for (const b of this.$tabs.querySelectorAll(".tab")) b.classList.toggle("on", b.dataset.tab === tab);
+    this._ink(); requestAnimationFrame(() => this._ink());   // (again once laid out: the first time the tabs have no width yet)
     const on = this.$tabs.querySelector(".tab.on");
     if (on && (on.offsetLeft < this.$tabs.scrollLeft || on.offsetLeft + on.offsetWidth > this.$tabs.scrollLeft + this.$tabs.clientWidth))
       this.$tabs.scrollLeft = on.offsetLeft - 8;
@@ -1156,6 +1229,8 @@ class BestNestPanel extends HTMLElement {
   _showHistory(noback, cam) {
     const tile = cam && (this._tiles || []).find((t) => t.s === cam);
     const inner = tile && tile.card._inner;
+    const from = tile && !calm() ? tile.card.getBoundingClientRect() : null;   // where the camera was, to grow from
+    this._openCam = cam || null;
     // (only one that is showing its picture: a camera still connecting starts afresh there, see goHistory)
     if (inner && inner.video && inner.__good && !window.__camHandoff)
       window.__camHandoff = { stream: cam, card: inner, parent: inner.parentNode, next: inner.nextSibling, t: Date.now() };
@@ -1174,6 +1249,22 @@ class BestNestPanel extends HTMLElement {
     }, KEEP_GRID_MS);
     this._card.hass = this._hass;
     if (this._card._backVis) this._card._backVis();
+    if (calm()) return;
+    // Opened from a camera in the grid: its picture grows from there into the player, and the rest fades in.
+    // Otherwise (History, a link) the page just fades in.
+    const card = this._card;
+    // (The player shows a frame or two later, once the timeline has its camera: wait for it, briefly.)
+    let tries = 0;
+    const go = () => {
+      const frame = card.$frame, player = card.$player;
+      if (from && player && player.hidden && ++tries < 8) return requestAnimationFrame(go);
+      const rest = card.shadowRoot ? [...card.shadowRoot.querySelectorAll(".bar, .filters, .list")] : [];
+      if (from && frame && player && !player.hidden && grow(frame, from, frame.getBoundingClientRect())) {
+        for (const el of rest) el.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }],
+          { duration: 280, delay: 90, easing: EASE, fill: "backwards" });
+      } else card.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: "ease" });
+    };
+    requestAnimationFrame(go);
   }
 
   _showGrid(t) {
@@ -1184,11 +1275,25 @@ class BestNestPanel extends HTMLElement {
       return;
     }
     clearTimeout(this._dropTimer);
+    // Back from a camera: its picture shrinks from the player back into its place (below), the others fade in.
+    const openCam = this._openCam, frame = this._card && this._card.parentNode && this._card.$frame;
+    const from = openCam && frame && !calm() ? frame.getBoundingClientRect() : null;
+    this._openCam = null;
     if (this._card && this._card.parentNode) this._card.remove();   // first: a camera on the timeline goes home
     const show = (grid) => {
       for (const n of [...this.$body.children]) if (n !== grid) n.remove();   // other tabs' grids stop
       if (grid.parentNode !== this.$body) this.$body.appendChild(grid);
       grid.classList.remove("behind");
+      // Coming in: back from a camera (it shrinks home), or a tab opening (its cameras rise in one after another).
+      const tile = from && (grid._tiles || []).find((x) => x.s === openCam);
+      const cams = [...grid.children].filter((n) => n.classList.contains("cam"));
+      cams.forEach((n, i) => { n.style.setProperty("--i", Math.min(i, 8)); n.classList.toggle("open", !!tile && n === tile.card.parentNode); });
+      grid.classList.remove("enter", "back");
+      void grid.offsetWidth;   // restart the animation
+      grid.classList.add(tile ? "back" : "enter");
+      clearTimeout(grid._animT);
+      grid._animT = setTimeout(() => grid.classList.remove("enter", "back"), 900);
+      if (tile) requestAnimationFrame(() => grow(tile.card, from, tile.card.getBoundingClientRect()));
     };
     // Each tab's grid is kept, so coming back finds its cards where they were (a camera handed over to the
     // timeline goes back into its own place).
@@ -1215,6 +1320,7 @@ class BestNestPanel extends HTMLElement {
       grid.appendChild(wrap);
       return { s: cs, card, cap };
     });
+    grid._tiles = this._tiles;
     if (!this._tiles.length) grid.innerHTML = `<div class="none">No cameras on this tab.</div>`;
     this._grids[t.name] = { grid, tiles: this._tiles };
     show(grid);
@@ -1281,6 +1387,14 @@ class BestNestTimelineCard extends HTMLElement {
       .t2 { font-size: 13px; color: var(--secondary-text-color); margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
       .new { width: 8px; height: 8px; border-radius: 50%; background: var(--primary-color); flex: none; }
       .empty { color: var(--secondary-text-color); font-size: 14px; padding: 8px 0; }
+      /* new events slide in at the top (one after another the first time); a row presses in a little */
+      .row { transition: opacity .15s; -webkit-tap-highlight-color: transparent; }
+      .row:active { opacity: .6; }
+      .row.in { animation: bnRise .34s cubic-bezier(.2,.8,.2,1) backwards; animation-delay: calc(var(--i, 0) * 40ms); }
+      .pic { transition: opacity .3s; }
+      .pic:not([src]) { opacity: 0; }
+      @keyframes bnRise { from { opacity: 0; transform: translateY(-8px); } }
+      @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
     </style><ha-card><div class="hd"><b></b><span class="n" hidden></span><button hidden>Mark as seen</button></div><div class="list"></div></ha-card>`;
     r.querySelector(".hd button").addEventListener("click", (e) => {
       e.stopPropagation();
@@ -1324,6 +1438,12 @@ class BestNestTimelineCard extends HTMLElement {
     R.querySelector(".hd b").textContent = this.c.title;
     const n = +st.state || 0, badge = R.querySelector(".hd .n");
     badge.hidden = !n; badge.textContent = n;
+    // the unread count pops when it goes up
+    const calmTl = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (n > (this._n || 0) && this._n !== undefined && badge.animate && !calmTl)
+      badge.animate([{ transform: "scale(.5)", opacity: 0 }, { transform: "scale(1.12)", opacity: 1, offset: .6 }, { transform: "scale(1)" }],
+        { duration: 360, easing: "cubic-bezier(.2,.8,.2,1)" });
+    this._n = n;
     R.querySelector(".hd button").hidden = !n;
     const list = R.querySelector(".list");
     if (!items.length) { list.innerHTML = `<div class="empty">No camera events yet.</div>`; return; }
@@ -1334,13 +1454,22 @@ class BestNestTimelineCard extends HTMLElement {
       const day = new Date(e.t * 1000).toDateString() === new Date().toDateString() ? "" : new Date(e.t * 1000).toLocaleDateString([], { weekday: "short" }) + " ";
       const title = e.text && (e.k.includes("open") || e.k.includes("unlock") || e.k.includes("close") || e.k.includes("lock"))
         ? esc(e.text) : `${esc(e.n || e.s)} · ${esc(kind)}${zone ? ` · ${esc(zone)}` : ""}`;
-      return `<div class="row" data-s="${esc(e.s || "")}" data-d="${esc(e.d || "")}" data-b="${esc(e.b || "")}">
+      return `<div class="row" data-k="${esc(`${e.t}|${e.s || ""}|${e.b || e.look || ""}`)}" data-s="${esc(e.s || "")}" data-d="${esc(e.d || "")}" data-b="${esc(e.b || "")}">
         <img class="pic" alt="" data-d="${esc(e.d || "")}" data-b="${esc(e.b || "")}" data-m="${e.m ? 1 : 0}" data-l="${esc(e.look || "")}">
         <div class="tx"><div class="t1">${title}</div>
         <div class="t2">${e.c ? esc(e.c) + " · " : ""}${esc(day + when)}</div></div>
         ${e.t > seen ? '<span class="new"></span>' : ""}</div>`;
     }).join("");
     for (const img of list.querySelectorAll("img.pic")) this._pic(img, img.dataset.d, img.dataset.b, img.dataset.m === "1", img.dataset.l);
+    // New events slide in (all of them, one after another, the first time); the ones already shown stay still.
+    const shown = this._seen || (this._seen = new Set());
+    let k = 0;
+    for (const row of list.querySelectorAll(".row[data-k]")) {
+      if (shown.has(row.dataset.k)) continue;
+      shown.add(row.dataset.k);
+      row.style.setProperty("--i", Math.min(k++, 8));
+      row.classList.add("in");
+    }
   }
 }
 if (!customElements.get("best-nest-timeline-card")) customElements.define("best-nest-timeline-card", BestNestTimelineCard);

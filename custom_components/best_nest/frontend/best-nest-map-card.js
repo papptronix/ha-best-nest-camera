@@ -105,6 +105,19 @@ class BestNestMapCard extends HTMLElement {
       .bub.old .ph { width: 58px; height: 58px; border-radius: 16px; filter: saturate(.55); }
       .bub.old span { font-weight: 500; }
       .empty { display: none; }
+      /* Motion (none with Reduce Motion): a new bubble pops up from its spot, a bubble growing old shrinks smoothly,
+         one that goes fades away; a camera presses in a little. */
+      .bub { -webkit-tap-highlight-color: transparent; }
+      .bub .ph { transform-origin: 50% 100%; transition: width .35s cubic-bezier(.2,.8,.2,1), height .35s cubic-bezier(.2,.8,.2,1),
+                 border-radius .35s, filter .35s, transform .15s; }
+      .bub.in .ph, .bub.in span { animation: bnPop .38s cubic-bezier(.2,.8,.2,1) backwards; }
+      .bub.in span { animation-delay: .08s; }
+      .bub.out { opacity: 0 !important; pointer-events: none; }
+      .bub:active .ph { transform: scale(.95); }
+      .cam { transition: transform .15s; }
+      .cam:active { transform: scale(.9); }
+      @keyframes bnPop { from { opacity: 0; transform: scale(.4) translateY(8px); } 70% { transform: scale(1.04); } }
+      @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
     </style>
     <ha-card>${img ? `<div class="map"><img class="bg" alt="" src="${esc(img)}"><div id="pins"></div></div>` : `<div class="strip" id="pins"></div>`}</ha-card>`;
     this.$pins = R.getElementById("pins");
@@ -165,7 +178,8 @@ class BestNestMapCard extends HTMLElement {
       let b = this._bubs[id];
       if (!b) {
         const el = document.createElement("div");
-        el.className = "bub"; el.innerHTML = `<div class="ph"><img alt=""></div><span></span>`;
+        el.className = "bub in"; el.innerHTML = `<div class="ph"><img alt=""></div><span></span>`;
+        setTimeout(() => el.classList.remove("in"), 700);
         el.addEventListener("click", () => this._open(el._w));
         this.$pins.appendChild(el);
         b = this._bubs[id] = { el };
@@ -187,7 +201,11 @@ class BestNestMapCard extends HTMLElement {
         }).catch(() => {});
       }
     }
-    for (const id of Object.keys(this._bubs)) if (!keep.has(id)) { this._bubs[id].el.remove(); delete this._bubs[id]; }
+    for (const id of Object.keys(this._bubs)) if (!keep.has(id)) {
+      const el = this._bubs[id].el;   // fades away (the bubble's opacity transition), then goes
+      el.classList.add("out"); setTimeout(() => el.remove(), 350);
+      delete this._bubs[id];
+    }
     // No picture of the home: the card shows only while there is something to show.
     if (!this.c.image) this.style.display = want.length ? "" : "none";
   }
@@ -200,7 +218,12 @@ class BestNestMapCard extends HTMLElement {
     const host = document.createElement("div");
     const R = host.attachShadow({ mode: "open" });
     R.innerHTML = `<style>
-      .bg { position: fixed; inset: 0; z-index: 9999; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; padding: 16px; }
+      .bg { position: fixed; inset: 0; z-index: 9999; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; padding: 16px;
+            animation: bnBg .22s ease; }
+      .box { animation: bnBox .3s cubic-bezier(.2,.8,.2,1); }
+      @keyframes bnBg { from { background: rgba(0,0,0,0); } }
+      @keyframes bnBox { from { opacity: 0; transform: scale(.94) translateY(10px); } }
+      @media (prefers-reduced-motion: reduce) { .bg, .box { animation: none !important; } }
       .box { width: min(720px, 100%, calc((100vh - 120px) * var(--arn, 1.78))); background: var(--card-background-color, #1c1c1e); color: var(--primary-text-color, #fff);
              border-radius: 22px; overflow: hidden; box-shadow: 0 20px 60px rgba(0,0,0,.5); font-family: var(--paper-font-body1_-_font-family, system-ui); }
       .fr { position: relative; background: #000; aspect-ratio: var(--ar, 16 / 9); max-height: calc(100vh - 120px); width: 100%; }
