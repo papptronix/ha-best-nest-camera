@@ -1207,7 +1207,9 @@ class BestNestPanel extends HTMLElement {
       .ink.now { transition: none; }
       :host([dark]) .ink { background: rgba(255,255,255,.17); box-shadow: 0 1px 4px rgba(0,0,0,.3); }
       .body { position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
-      .body > .behind { position: absolute; top: 0; left: 0; right: 0; visibility: hidden; pointer-events: none; z-index: -1; }
+      /* the grid kept behind a camera's page: inside the screen, so it doesn't make the page scroll (owner 2026-12-07: a
+         swipe on a camera's page moved the whole page up over an empty space) */
+      .body > .behind { position: absolute; inset: 0; overflow: hidden; visibility: hidden; pointer-events: none; z-index: -1; }
       .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 18px;
               padding: 6px 12px calc(16px + env(safe-area-inset-bottom, 0px)); max-width: 1600px; margin: 0 auto; }
       .cam { min-width: 0; }
@@ -1303,8 +1305,13 @@ class BestNestPanel extends HTMLElement {
       window.__camHandoff = { stream: cam, card: inner, parent: inner.parentNode, next: inner.nextSibling, t: Date.now() };
     this._historyCard();
     this._card.toggleAttribute("noback", noback);
-    // Hidden but still laid out where it was (display: none made the players drop and reconnect their streams)
-    for (const n of [...this.$body.children]) if (n !== this._card) n.classList.add("behind");
+    // Hidden but still laid out where it was (display: none made the players drop and reconnect their streams); the
+    // grid's scroll position is kept for coming back.
+    for (const n of [...this.$body.children]) {
+      if (n === this._card) continue;
+      if (!n.classList.contains("behind")) n._scroll = [this.$body.scrollTop, window.scrollY || 0];   // (the window scrolls on a phone)
+      n.classList.add("behind");
+    }
     if (this._card.parentNode !== this.$body) this.$body.appendChild(this._card);
     this._gridTab = null; this._tiles = null;
     clearTimeout(this._dropTimer);
@@ -1358,6 +1365,7 @@ class BestNestPanel extends HTMLElement {
       for (const n of [...this.$body.children]) if (n !== grid) n.remove();   // other tabs' grids stop
       if (grid.parentNode !== this.$body) this.$body.appendChild(grid);
       grid.classList.remove("behind");
+      if (grid._scroll) { this.$body.scrollTop = grid._scroll[0]; if (grid._scroll[1]) window.scrollTo(0, grid._scroll[1]); grid._scroll = null; }
       // Coming in: back from a camera (it shrinks home), or a tab opening (its cameras rise in one after another).
       const tile = from && (grid._tiles || []).find((x) => x.s === openCam);
       const cams = [...grid.children].filter((n) => n.classList.contains("cam"));
