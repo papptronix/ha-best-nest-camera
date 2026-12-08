@@ -14,7 +14,7 @@ streams that keep working, all inside Home Assistant.
 
 *Want more than just a live view of your Nest cameras in Home Assistant? This is the package for you.*
 
-<p align="center"><img src="docs/screens.png" alt="Best Nest Camera on three phones: the Outside tab live, a doorbell alert pressed and held (live picture, the AI's description of a delivery, snooze buttons), and that delivery recorded on the history page with a box following the driver" width="800"></p>
+<p align="center"><img src="docs/screens.png" alt="Best Nest Camera on three phones: the Outside tab live, a doorbell alert pressed and held (live picture, the AI's description of a delivery, snooze buttons), and that delivery on the doorbell's page with a box following the driver and the AI search button" width="800"></p>
 
 ## Why Best Nest Camera
 
@@ -32,7 +32,7 @@ streams that keep working, all inside Home Assistant.
 - ⚡ **Set up in minutes.** It reads your cameras from Home Assistant's Google Nest integration: no config files.
 - 🔒 **Private.** Clips stay on your Home Assistant, behind its login. Nothing leaves unless you turn on an AI feature.
 
-<p align="center"><img src="docs/features.png" alt="More inside: the history page with filters by camera, event and zone; the camera timeline with AI captions; the package watch notification; the security controls; alert rule presets; and the patched go2rtc for steady Nest streams" width="800"></p>
+<p align="center"><img src="docs/features.png" alt="More inside: the History tab with filters by camera, event and zone; the camera timeline with AI captions; the package watch notification; the security controls; alert rule presets; and the patched go2rtc for steady Nest streams" width="800"></p>
 
 <p align="center"><img src="docs/thumbnails.gif" alt="The camera timeline: each event's picture moves, zoomed in on what moved" width="395"> <img src="docs/motion-box.gif" alt="A doorbell recording playing with a yellow box following the delivery driver" width="395"></p>
 
