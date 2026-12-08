@@ -1122,6 +1122,18 @@ function grow(el, from, to) {
               { transformOrigin: "0 0", transform: "none" }], { duration: 340, easing: EASE });
   return true;
 }   // a tab's cameras keep playing this long while you look at one camera's timeline
+// The player's frame resized from where `from` was to where it is now (`to`): its real width and height change, so
+// the picture's label and buttons stay their size (a scale() made them swell, then shrink: owner 2026-12-07 "flash of
+// the frame"). The frame is centred in its row, so the start offset allows for that.
+function resize(el, from, to) {
+  if (!from || !to || !from.width || !to.width || !el.animate) return false;
+  const dx = from.left - (to.left + (to.width - from.width) / 2), dy = from.top - to.top;
+  if (Math.abs(dx) < 2 && Math.abs(dy) < 2 && Math.abs(from.width - to.width) < 2 && Math.abs(from.height - to.height) < 2) return false;
+  el.animate([{ width: `${from.width}px`, height: `${from.height}px`, maxHeight: `${from.height}px`, transform: `translate(${dx}px, ${dy}px)` },
+              { width: `${to.width}px`, height: `${to.height}px`, maxHeight: `${to.height}px`, transform: "none" }],
+             { duration: 340, easing: EASE });
+  return true;
+}
 const slug = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "tab";
 const EVENT_KIND = { camera_person: "Person", camera_motion: "Motion", camera_sound: "Sound", ring: "Doorbell", chime: "Doorbell" };
 
@@ -1316,7 +1328,7 @@ class BestNestPanel extends HTMLElement {
         frame.style.visibility = ""; return;
       }
       frame.style.visibility = "";
-      grow(frame, from, frame.getBoundingClientRect());
+      resize(frame, from, frame.getBoundingClientRect());
     };
     go();
   }

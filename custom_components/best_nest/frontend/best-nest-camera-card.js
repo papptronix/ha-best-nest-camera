@@ -37,6 +37,34 @@ function bestNestCameraConfig(camera, name) {
 }
 window.bestNestCameraConfig = bestNestCameraConfig;   // for other cards that open a camera (e.g. a floor plan)
 
+// Diagnostics, only when asked for (open a page with "bndebug=1" in its address): every camera card's video state goes
+// to Home Assistant as best_nest_debug events every 2 s for 3 minutes, to see on a phone what a desktop can't show.
+const BN_CARDS = window.__bnCards || (window.__bnCards = new Set());
+if (/[?&]bndebug=1/.test(location.search) && !window.__bnDebug) {
+  window.__bnDebug = Date.now();
+  const play = HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play = function () {
+    const r = play.call(this);
+    if (r && r.catch) r.catch((e) => { this.__playErr = `${e.name}: ${e.message}`.slice(0, 120); });
+    return r;
+  };
+  const tick = () => {
+    const cards = [...BN_CARDS].filter((c) => c.isConnected), hass = cards.map((c) => c._hass).find(Boolean);
+    if (hass) {
+      const rows = cards.map((n) => { const c = n._inner || {}, v = c.video || {};
+        return { cam: n.c && n.c.camera, paused: v.paused, rs: v.readyState, ns: v.networkState, w: v.videoWidth, t: Math.round((v.currentTime || 0) * 10) / 10,
+                 frames: c.__frames || 0, good: !!c.__good, stale: !!c.__stale, on: c.__on, pc: c.pcState, ws: c.ws ? c.ws.readyState : null,
+                 kicks: c.__kicks || 0, cold: c.__cold || 0, err: v.__playErr || null, err2: v.error ? v.error.code : null,
+                 src: v.srcObject ? "stream" : v.src ? "src" : "none", vis: getComputedStyle(n).visibility }; });
+      hass.connection.sendMessagePromise({ type: "fire_event", event_type: "best_nest_debug",
+        event_data: { at: Math.round((Date.now() - window.__bnDebug) / 1000), hidden: document.hidden, ua: navigator.userAgent.slice(0, 120), cards: rows } })
+        .then(() => { window.__bnDebugErr = null; }, (e) => { window.__bnDebugErr = JSON.stringify(e).slice(0, 200); });
+    }
+    if (Date.now() - window.__bnDebug < 180000) setTimeout(tick, 2000);
+  };
+  setTimeout(tick, 1000);
+}
+
 class BestNestCameraCard extends HTMLElement {
   setConfig(c) {
     if (!c || !/^[a-z0-9_]+$/.test(String(c.camera || ""))) throw new Error("camera: the Best Nest Camera camera, e.g. front_yard");
@@ -51,7 +79,8 @@ class BestNestCameraCard extends HTMLElement {
   }
   getCardSize() { return 4; }
   getGridOptions() { return { columns: 12, min_columns: 6 }; }
-  connectedCallback() { this.style.display = "block"; if (!this._built) this._build(); }
+  connectedCallback() { this.style.display = "block"; BN_CARDS.add(this); if (!this._built) this._build(); }
+  disconnectedCallback() { BN_CARDS.delete(this); }
   set hass(h) {
     this._hass = h;
     if (!this._built && this.isConnected) this._build();
