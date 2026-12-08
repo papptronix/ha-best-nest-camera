@@ -167,6 +167,8 @@ class BestNestHistoryCard extends HTMLElement {
     const q = new URLSearchParams(location.search), key = location.search;
     if (key === this._urlKey) return;
     this._urlKey = key;
+    // The page opening: its events just appear (only ones that arrive later slide in)
+    this._quietUntil = performance.now() + 2000;
     const cam = (q.get("camera") || "").toLowerCase();
     if (!/^[a-z_]+$/.test(cam)) {
       // Opened plainly (the sidebar) after a camera's timeline: all cameras again.
@@ -851,13 +853,15 @@ class BestNestHistoryCard extends HTMLElement {
     this.$list.innerHTML = h;
     this.$list.scrollTop = keep;
     // New events (and day headings) slide in, one after another; ones already shown stay still when the list redraws.
-    // The list often redraws a few times as it loads: a row still sliding in carries on from where it was.
+    // The list often redraws a few times as it loads: a row still sliding in carries on from where it was. Rows there
+    // when the page opens don't move (owner 2026-12-07: opening a camera should be only its picture growing).
     const seen = this._seenRows || (this._seenRows = new Map()), now = performance.now();
+    const quiet = now < (this._quietUntil || 0);
     let k = 0;
     for (const el of this.$list.querySelectorAll(".row[data-b], .dh")) {
       const key = el.dataset.b || `day ${el.dataset.day}`;
       let s = seen.get(key);
-      if (!s) seen.set(key, s = { t: now, d: Math.min(k++, 10) * 35 });
+      if (!s) seen.set(key, s = { t: quiet ? -1e9 : now, d: quiet ? 0 : Math.min(k++, 10) * 35 });
       const late = now - s.t;
       if (late > s.d + 340) continue;
       el.style.animationDelay = `${s.d - late}ms`;
@@ -1152,7 +1156,9 @@ class BestNestPanel extends HTMLElement {
     if (!this._root) this._build();
     this.toggleAttribute("dark", !!(h.themes && h.themes.darkMode));
     if (this._menuBtn) this._menuBtn.hass = h;
-    if (this._card) this._card.hass = h;
+    // The timeline is made up front (its settings and days load while you look at the grid), so a camera tapped in the
+    // grid has its player ready at once and can grow straight into it.
+    this._historyCard().hass = h;
     for (const c of this._tiles || []) c.card.hass = h;
     if (this._tiles) this._captions();
     if (first) {
@@ -1283,10 +1289,7 @@ class BestNestPanel extends HTMLElement {
     // (only one that is showing its picture: a camera still connecting starts afresh there, see goHistory)
     if (inner && inner.video && inner.__good && !window.__camHandoff)
       window.__camHandoff = { stream: cam, card: inner, parent: inner.parentNode, next: inner.nextSibling, t: Date.now() };
-    if (!this._card) {
-      this._card = document.createElement("best-nest-history-card");
-      this._card.setConfig({ fill: true, page: true });
-    }
+    this._historyCard();
     this._card.toggleAttribute("noback", noback);
     // Hidden but still laid out where it was (display: none made the players drop and reconnect their streams)
     for (const n of [...this.$body.children]) if (n !== this._card) n.classList.add("behind");
@@ -1299,21 +1302,31 @@ class BestNestPanel extends HTMLElement {
     this._card.hass = this._hass;
     if (this._card._backVis) this._card._backVis();
     if (calm()) return;
-    // Opened from a camera in the grid: its picture grows from there into the player, and the rest fades in.
-    // Otherwise (History, a link) the page just fades in.
+    // Opened from a camera in the grid: its picture grows from there into the player, and that's all (owner
+    // 2026-12-07: just a resize, as going back is; no fading). The player shows a few frames later, once the timeline
+    // has its camera (longer on a phone): until then the frame waits, out of sight, so it can't flash in at full size.
+    if (!from) return;
     const card = this._card;
-    // (The player shows a frame or two later, once the timeline has its camera: wait for it, briefly.)
     let tries = 0;
     const go = () => {
       const frame = card.$frame, player = card.$player;
-      if (from && player && player.hidden && ++tries < 8) return requestAnimationFrame(go);
-      const rest = card.shadowRoot ? [...card.shadowRoot.querySelectorAll(".bar, .filters, .list")] : [];
-      if (from && frame && player && !player.hidden && grow(frame, from, frame.getBoundingClientRect())) {
-        for (const el of rest) el.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }],
-          { duration: 280, delay: 90, easing: EASE, fill: "backwards" });
-      } else card.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: "ease" });
+      if (!frame || !player) return;
+      if (player.hidden || !frame.offsetWidth) {
+        if (++tries < 45) { frame.style.visibility = "hidden"; return requestAnimationFrame(go); }
+        frame.style.visibility = ""; return;
+      }
+      frame.style.visibility = "";
+      grow(frame, from, frame.getBoundingClientRect());
     };
-    requestAnimationFrame(go);
+    go();
+  }
+
+  _historyCard() {
+    if (!this._card) {
+      this._card = document.createElement("best-nest-history-card");
+      this._card.setConfig({ fill: true, page: true });
+    }
+    return this._card;
   }
 
   _showGrid(t) {
