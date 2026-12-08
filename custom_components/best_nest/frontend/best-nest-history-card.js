@@ -182,7 +182,9 @@ class BestNestHistoryCard extends HTMLElement {
     }
     this._cam = cam; this._kind = null; this._zone = null; this._picked = false;
     this._fromNav = true;
-    this._openFilters = true;   // a camera's timeline opens with its filter showing (owner 2026-12-06)
+    // A camera's timeline opens with its filter closed: the filter button shows them (owner 2026-12-08; open 12-06 to 12-08)
+    this._openFilters = false;
+    if (this.$filters) this.$filters.hidden = true;
     const day = q.get("day"), ev = q.get("event");
     if (day && DAY_RE.test(day)) {
       this._pendingEvent = ev || null;
