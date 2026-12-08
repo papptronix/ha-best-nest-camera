@@ -868,11 +868,28 @@ class BestNestHistoryCard extends HTMLElement {
       el.classList.add("in");
     }
     this._labelDay();
-    // Pictures: ~15 KB stills / ~30-80 KB moving ones, signed together; the browser loads the ones near the screen first.
+    // Pictures: ~15 KB stills / ~30-80 KB moving ones. The first screenful loads now; the rest are signed only as they come
+    // near the screen. (2026-12-08: lazy pictures signed up front loaded an hour later on a scroll, with expired signatures,
+    // and five of those at once got the phone banned by Home Assistant: "Offline".)
     const imgs = [...this.$list.querySelectorAll("img[data-f]")].filter((img) => img.dataset.f);
-    imgs.forEach((img, k) => { if (k > 8) img.loading = "lazy"; this._thumb(img); });
+    const io = this._thumbIO();
+    if (io) io.disconnect();   // this pass covers every picture in the list; forget rows the render removed
+    imgs.forEach((img, k) => { if (k < 9 || !io) this._thumb(img); else io.observe(img); });
     // A short list (a quiet day, a filter): the next day too, until the screen is full.
     if (this.$list.scrollHeight <= this.$list.clientHeight + 200 && this._moreDays()) setTimeout(() => this._more(), 0);
+  }
+
+  // One observer per list scroller: the list itself when it scrolls (fill), else the page.
+  _thumbIO() {
+    if (!window.IntersectionObserver) return null;
+    const root = getComputedStyle(this.$list).overflowY === "visible" ? null : this.$list;
+    if (this._io && this._ioRoot === root) return this._io;
+    if (this._io) this._io.disconnect();
+    this._ioRoot = root;
+    this._io = new IntersectionObserver((es) => {
+      for (const e of es) if (e.isIntersecting) { this._io.unobserve(e.target); if (e.target.isConnected) this._thumb(e.target); }
+    }, { root, rootMargin: "600px 0px" });
+    return this._io;
   }
 
   async _thumb(img, retry) {
