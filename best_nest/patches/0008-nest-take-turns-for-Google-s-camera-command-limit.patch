@@ -1,0 +1,290 @@
+From b803d865b5805ea473b9a5b5ca7e3c80ca901f7f Mon Sep 17 00:00:00 2001
+From: papptronix <papptronix@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 21:39:17 -0800
+Subject: [PATCH] nest: take turns for Google's camera command limit (10 a
+ minute for the whole home)
+
+Every command waits for a turn (8 a minute, two left for Home Assistant's own
+Nest integration); a stream start waits up to 45 s instead of failing, and
+after a 429 nothing goes to Google until its minute is over. Extends (a stream
+that plays) never wait.
+---
+ pkg/nest/api.go        | 114 +++++++++++++++++++++++++++++++++--------
+ pkg/nest/limit_test.go |  80 +++++++++++++++++++++++++++++
+ 2 files changed, 173 insertions(+), 21 deletions(-)
+ create mode 100644 pkg/nest/limit_test.go
+
+diff --git a/pkg/nest/api.go b/pkg/nest/api.go
+index 35a5331..d8b8d6c 100644
+--- a/pkg/nest/api.go
++++ b/pkg/nest/api.go
+@@ -4,6 +4,7 @@ import (
+ 	"bytes"
+ 	"encoding/json"
+ 	"errors"
++	"fmt"
+ 	"log"
+ 	"net/http"
+ 	"net/url"
+@@ -70,14 +71,77 @@ func shortID(id string) string {
+ 	return id
+ }
+ 
+-// After Google rate-limits a device's stream start (429), further starts for it fail at once for 30 s instead of
+-// calling Google again: every card reconnect (15 s) and stall reconnect (12 s) would otherwise spend more quota.
++// Google allows 10 camera commands a minute for the whole home (devices.executeCommand: 10 QPM per project and user,
++// all cameras together), and Home Assistant's own Google Nest integration spends from the same 10. Opening a page of
++// five cameras and then another of five used them all: Google answered 429 to every start, and the cameras stayed on
++// their snapshots (owner 2026-12-07). So every command takes a turn here: at most cmdBudget a minute, a stream start
++// waits for its turn (up to startWait) instead of failing, and after a 429 nothing goes to Google until its minute is
++// over (Google throttles "until the end of the minute that began with the first command").
++const (
++	cmdWindow = time.Minute
++	cmdBudget = 8                // of Google's 10: two left for Home Assistant's own Nest integration
++	startWait = 45 * time.Second // the longest a stream start waits for its turn
++)
++
+ var (
+-	cooldownMu sync.Mutex
+-	cooldown   = map[string]time.Time{}
++	cmdMu    sync.Mutex
++	cmdTimes []time.Time // our commands in the last minute, oldest first
++	cmdPause time.Time   // after a 429: no command before then
+ )
+ 
+-const rateLimitCooldown = 30 * time.Second
++// ErrRateLimited: no turn before the deadline.
++var ErrRateLimited = errors.New("nest: rate limited")
++
++// takeTurn waits until a command may go to Google, or fails if that's after deadline. urgent (keeping a playing stream
++// alive) goes at once and only counts: a camera that plays isn't dropped for one that hasn't started.
++func takeTurn(deadline time.Time, urgent bool) error {
++	for {
++		cmdMu.Lock()
++		now := time.Now()
++		i := 0
++		for i < len(cmdTimes) && now.Sub(cmdTimes[i]) >= cmdWindow {
++			i++
++		}
++		cmdTimes = cmdTimes[i:]
++		var wait time.Duration
++		switch {
++		case urgent:
++		case now.Before(cmdPause):
++			wait = cmdPause.Sub(now)
++		case len(cmdTimes) >= cmdBudget:
++			wait = cmdTimes[0].Add(cmdWindow).Sub(now)
++		}
++		if wait <= 0 {
++			cmdTimes = append(cmdTimes, now)
++			cmdMu.Unlock()
++			return nil
++		}
++		cmdMu.Unlock()
++		if now.Add(wait).After(deadline) {
++			return fmt.Errorf("%w (next turn in %s)", ErrRateLimited, wait.Round(time.Second))
++		}
++		time.Sleep(wait + 50*time.Millisecond)
++	}
++}
++
++// rateLimited: Google said 429. Nothing more until the end of Google's minute: it began with the first command of the
++// last minute (ours, or Home Assistant's if we sent none: then a whole minute).
++func rateLimited() time.Duration {
++	cmdMu.Lock()
++	defer cmdMu.Unlock()
++	now := time.Now()
++	until := now.Add(cmdWindow)
++	if len(cmdTimes) > 0 && now.Sub(cmdTimes[0]) < cmdWindow {
++		until = cmdTimes[0].Add(cmdWindow + time.Second)
++	}
++	if until.Sub(now) < 5*time.Second {
++		until = now.Add(5 * time.Second)
++	}
++	if until.After(cmdPause) {
++		cmdPause = until
++	}
++	return time.Until(cmdPause).Round(time.Second)
++}
+ 
+ type Auth struct {
+ 	AccessToken string
+@@ -226,17 +290,16 @@ func (a *API) ExchangeSDP(projectID, deviceID, offer string) (string, error) {
+ 	uri := "https://smartdevicemanagement.googleapis.com/v1/enterprises/" +
+ 		projectID + "/devices/" + deviceID + ":executeCommand"
+ 
+-	cooldownMu.Lock()
+-	until := cooldown[deviceID]
+-	cooldownMu.Unlock()
+-	if time.Now().Before(until) {
+-		return "", errors.New("nest: rate limited, waiting " + time.Until(until).Round(time.Second).String())
+-	}
+-
+-	// At most 2 tries (upstream retried 409/429/401 with a token refresh and 30 s, then 60 s sleeps, and the
+-	// client retried that 3 times: up to 6 minutes before a viewer saw an error). 401: new login, retry at once.
+-	// 409/429/500/503: one retry after Retry-After (at most 10 s) or 4 s. Anything else (400, 403, 404) won't change.
++	// Each try takes a turn (takeTurn), all within startWait. 401: new login, retry at once. 429: wait for Google's
++	// minute to end, then retry (up to 3 tries). 409/500/503: one retry after Retry-After (at most 10 s) or 4 s.
++	// Anything else (400, 403, 404) won't change. (Upstream retried with 30 s, then 60 s sleeps, and the client retried
++	// that 3 times: up to 6 minutes before a viewer saw an error.)
++	deadline := time.Now().Add(startWait)
+ 	for attempt := 1; ; attempt++ {
++		if err := takeTurn(deadline, false); err != nil {
++			log.Printf("[nest] stream start waits too long: %v (device %s)", err, shortID(deviceID))
++			return "", err
++		}
+ 		req, err := http.NewRequest("POST", uri, bytes.NewReader(b))
+ 		if err != nil {
+ 			return "", err
+@@ -257,6 +320,13 @@ func (a *API) ExchangeSDP(projectID, deviceID, offer string) (string, error) {
+ 			se := statusError(res)
+ 			res.Body.Close()
+ 			log.Printf("[nest] stream start failed: %s (attempt %d, device %s)", se.Status, attempt, shortID(deviceID))
++			if se.Code == 429 {
++				wait := rateLimited()
++				if attempt < 3 {
++					log.Printf("[nest] Google's camera command limit: starts wait %s (device %s)", wait, shortID(deviceID))
++					continue
++				}
++			}
+ 			if attempt < 2 {
+ 				switch se.Code {
+ 				case 401:
+@@ -264,7 +334,7 @@ func (a *API) ExchangeSDP(projectID, deviceID, offer string) (string, error) {
+ 						return "", err
+ 					}
+ 					continue
+-				case 409, 429, 500, 503:
++				case 409, 500, 503:
+ 					wait := 4 * time.Second
+ 					if se.RetryAfter > 0 {
+ 						wait = min(se.RetryAfter, 10*time.Second)
+@@ -273,11 +343,6 @@ func (a *API) ExchangeSDP(projectID, deviceID, offer string) (string, error) {
+ 					continue
+ 				}
+ 			}
+-			if se.Code == 429 {
+-				cooldownMu.Lock()
+-				cooldown[deviceID] = time.Now().Add(rateLimitCooldown)
+-				cooldownMu.Unlock()
+-			}
+ 			return "", se
+ 		}
+ 
+@@ -367,6 +432,7 @@ func (a *API) ExtendStream() error {
+ 
+ 	req.Header.Set("Authorization", "Bearer "+a.Token)
+ 
++	_ = takeTurn(time.Now(), true) // counts; never waits (the stream is playing)
+ 	client := httpAPI
+ 	res, err := client.Do(req)
+ 	if err != nil {
+@@ -375,6 +441,9 @@ func (a *API) ExtendStream() error {
+ 	defer res.Body.Close()
+ 
+ 	if res.StatusCode != 200 {
++		if res.StatusCode == 429 {
++			rateLimited()
++		}
+ 		return statusError(res)
+ 	}
+ 
+@@ -420,6 +489,9 @@ func (a *API) GenerateRtspStream(projectID, deviceID string) (string, error) {
+ 
+ 	req.Header.Set("Authorization", "Bearer "+a.Token)
+ 
++	if err := takeTurn(time.Now().Add(startWait), false); err != nil {
++		return "", err
++	}
+ 	client := httpAPI
+ 	res, err := client.Do(req)
+ 	if err != nil {
+diff --git a/pkg/nest/limit_test.go b/pkg/nest/limit_test.go
+new file mode 100644
+index 0000000..51f2290
+--- /dev/null
++++ b/pkg/nest/limit_test.go
+@@ -0,0 +1,80 @@
++package nest
++
++import (
++	"errors"
++	"testing"
++	"time"
++)
++
++func resetTurns() {
++	cmdMu.Lock()
++	cmdTimes, cmdPause = nil, time.Time{}
++	cmdMu.Unlock()
++}
++
++func TestTurnsBudget(t *testing.T) {
++	resetTurns()
++	for i := 0; i < cmdBudget; i++ {
++		if err := takeTurn(time.Now(), false); err != nil {
++			t.Fatalf("turn %d: %v", i+1, err)
++		}
++	}
++	if err := takeTurn(time.Now().Add(time.Second), false); !errors.Is(err, ErrRateLimited) {
++		t.Fatalf("over budget: want ErrRateLimited, got %v", err)
++	}
++}
++
++func TestTurnWaitsForTheOldestToAgeOut(t *testing.T) {
++	resetTurns()
++	old := time.Now().Add(-cmdWindow + 300*time.Millisecond)
++	cmdMu.Lock()
++	for i := 0; i < cmdBudget; i++ {
++		cmdTimes = append(cmdTimes, old)
++	}
++	cmdMu.Unlock()
++	start := time.Now()
++	if err := takeTurn(time.Now().Add(3*time.Second), false); err != nil {
++		t.Fatal(err)
++	}
++	if d := time.Since(start); d < 250*time.Millisecond || d > 2*time.Second {
++		t.Fatalf("waited %s, want about 0.3 s", d)
++	}
++}
++
++func TestUrgentNeverWaits(t *testing.T) {
++	resetTurns()
++	cmdMu.Lock()
++	cmdPause = time.Now().Add(time.Minute)
++	for i := 0; i < cmdBudget; i++ {
++		cmdTimes = append(cmdTimes, time.Now())
++	}
++	cmdMu.Unlock()
++	if err := takeTurn(time.Now(), true); err != nil {
++		t.Fatalf("urgent: %v", err)
++	}
++	cmdMu.Lock()
++	n := len(cmdTimes)
++	cmdMu.Unlock()
++	if n != cmdBudget+1 {
++		t.Fatalf("urgent not counted: %d", n)
++	}
++}
++
++func TestRateLimitedPausesUntilGooglesMinuteEnds(t *testing.T) {
++	resetTurns()
++	cmdMu.Lock()
++	cmdTimes = []time.Time{time.Now().Add(-40 * time.Second)}
++	cmdMu.Unlock()
++	w := rateLimited()
++	if w < 19*time.Second || w > 23*time.Second {
++		t.Fatalf("pause %s, want about 21 s (the first command's minute + 1 s)", w)
++	}
++	if err := takeTurn(time.Now().Add(5*time.Second), false); !errors.Is(err, ErrRateLimited) {
++		t.Fatalf("paused: want ErrRateLimited, got %v", err)
++	}
++	resetTurns()
++	if w := rateLimited(); w < 59*time.Second {
++		t.Fatalf("no commands of ours: pause %s, want a minute", w)
++	}
++	resetTurns()
++}
+-- 
+2.50.1 (Apple Git-155)
+
