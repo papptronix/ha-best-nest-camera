@@ -109,12 +109,6 @@ const missedText = (it) => (it.kinds.includes("person") || it.kinds.includes("ri
 // A light tap from the phone (the Home Assistant app plays it; nothing happens in a browser), as Home Assistant's own
 // controls do: "selection" for picking a tab, chip or day, "light" for opening something.
 const buzz = (kind) => window.dispatchEvent(new CustomEvent("haptic", { detail: kind || "light" }));
-// What an event was, for its badge: the first kind it has, by priority.
-const BADGE = { ring: ["mdi:bell", "#ff9f0a"], person: ["mdi:account", "#0a84ff"], open: ["mdi:door-open", "#30d158"],
-                unlock: ["mdi:lock-open-variant", "#30d158"], motion: ["mdi:run", "#64d2ff"], sound: ["mdi:waveform", "#bf5af2"],
-                test: ["mdi:flask-outline", "#8e8e93"] };
-const badge = (it) => { const k = PRIORITY.find((x) => it.kinds.includes(x)); const b = k && BADGE[k];
-  return b ? `<span class="kb" style="background:${b[1]}"><ha-icon icon="${b[0]}"></ha-icon></span>` : ""; };
 
 function title(it) {
   const door = it.doors[0] || "Door";
@@ -349,11 +343,6 @@ class BestNestHistoryCard extends HTMLElement {
       .row.missed:not(.sel) .th, .row.missed:not(.sel) .tx { opacity: .55; }
       .th { position: relative; flex: 0 0 66px; width: 66px; height: 66px; border-radius: 13px; background: rgba(127,127,127,.18); }
       .th img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .2s; border-radius: 13px; }
-      /* what it was: a small coloured badge on the picture */
-      .kb { position: absolute; right: -5px; bottom: -5px; width: 22px; height: 22px; border-radius: 50%; display: flex;
-            align-items: center; justify-content: center; color: #fff; --mdc-icon-size: 13px;
-            box-shadow: 0 0 0 2.5px var(--card-background-color, #fff); }
-      :host([dark]) .kb { box-shadow: 0 0 0 2.5px #232428; }
       .th img.ok { opacity: 1; }
       .tx { min-width: 0; }
       .t1 { font-size: 16px; font-weight: 600; letter-spacing: -.01em; color: var(--primary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -862,7 +851,7 @@ class BestNestHistoryCard extends HTMLElement {
         const l2 = [timeOf(i.t), i.missed ? missedText(i) : i.mp4 || i.nest ? dur(i.len) : "no video"];
         if (multi) l2.unshift(this._camName(i.s));
         h += `<div class="row${i.base === this._sel ? " sel" : ""}${i.missed ? " missed" : ""}" data-b="${esc(i.base)}" role="button" tabindex="0">` +
-          `<div class="th"><img alt="" decoding="async" data-day="${i.day}" data-f="${esc(i.webp || i.jpg || "")}">${badge(i)}</div>` +
+          `<div class="th"><img alt="" decoding="async" data-day="${i.day}" data-f="${esc(i.webp || i.jpg || "")}"></div>` +
           `<div class="tx"><div class="t1">${esc([title(i), this._zoneLabel(i)].filter(Boolean).join(" · "))}</div>` +
           `<div class="t2">${esc(l2.join(" · "))}</div></div></div>`;
       }
