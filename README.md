@@ -27,6 +27,7 @@ streams that keep working, all inside Home Assistant.
 - 🕒 **A camera timeline card.** The latest events across all your cameras, with an unread count and one-line AI captions.
 - 🗺️ **Who was where, at a glance.** A map card puts a bubble on a picture of your home wherever a camera just saw someone, playing that moment. Tap it for the recording.
 - 📶 **Streams that keep working.** A patched go2rtc that fixes dropped Nest streams, slow starts and Safari playback.
+- 🚦 **Careful with Google's stream limit.** Google allows only 10 camera commands a minute for your whole home (shared with Home Assistant's own Nest integration), and going over leaves cameras stuck. Best Nest Camera keeps under it: it uses 8, a camera that has to wait starts within about a minute instead of failing, and a camera already playing always stays live.
 - 🌳 **Ignores the tree in the wind.** Learns the spots on each outdoor camera that are always moving.
 - ⚡ **Set up in minutes.** It reads your cameras from Home Assistant's Google Nest integration: no config files.
 - 🔒 **Private.** Clips stay on your Home Assistant, behind its login. Nothing leaves unless you turn on an AI feature.
