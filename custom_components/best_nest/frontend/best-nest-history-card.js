@@ -251,6 +251,7 @@ class BestNestHistoryCard extends HTMLElement {
                --ha-card-border-radius: 18px;
                max-height: 42vh; margin: 0 auto; }
       .frame.portrait { aspect-ratio: 3 / 4; }
+      :host([page]) .frame { max-height: 36vh; }   /* a camera's page: room for its events (owner 2026-12-08) */
       .frame video, .frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
       .frame img { object-fit: cover; }
       .frame img:not(.ok) { visibility: hidden; }
@@ -311,7 +312,7 @@ class BestNestHistoryCard extends HTMLElement {
       .mi.on { background: rgba(127,127,127,.16); font-weight: 500; }
       .mi .n { color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
 
-      .filters { padding: 0 12px 6px; flex: 0 0 auto; }
+      .filters { padding: 0 0 8px; flex: 0 0 auto; }
       .filters[hidden] { display: none; }
       .chips { display: flex; gap: 6px; overflow-x: auto; padding: 4px 0; scrollbar-width: none; }
       .chips::-webkit-scrollbar { display: none; }
@@ -339,7 +340,7 @@ class BestNestHistoryCard extends HTMLElement {
              -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); transition: background .15s; }
       .row:focus-visible { box-shadow: inset 0 0 0 2px var(--primary-text-color); }
       .row + .row { box-shadow: inset 0 .5px 0 rgba(127,127,127,.28); }
-      .list > .row:first-child, .ptr + .row, .dh + .row { border-top-left-radius: 18px; border-top-right-radius: 18px; }
+      .list > .row:first-child, .filters + .row, .ptr + .row, .dh + .row { border-top-left-radius: 18px; border-top-right-radius: 18px; }
       .row:has(+ .dh), .row:has(+ .foot), .row:last-child { border-bottom-left-radius: 18px; border-bottom-right-radius: 18px; }
       .row.sel { background: color-mix(in srgb, var(--primary-color, #03a9f4) 16%, var(--bg-sel)); }
       .row.missed:not(.sel) .th, .row.missed:not(.sel) .tx { opacity: .55; }
@@ -406,13 +407,12 @@ class BestNestHistoryCard extends HTMLElement {
         <button class="round" id="filt" aria-label="Filter events" aria-expanded="false"><ha-icon icon="mdi:filter-variant"></ha-icon></button>
         <div class="menu" id="daymenu" role="listbox" aria-label="Day" hidden></div>
       </div>
-      <div class="filters" id="filters" hidden>
+      <div class="ptr" id="ptr" aria-hidden="true"><div class="ptr-spin"></div></div>
+      <div class="list" id="list"><div class="filters" id="filters" hidden>
         <div class="chips" id="cams" aria-label="Camera"></div>
         <div class="chips" id="kinds" aria-label="Event type"></div>
         <div class="chips" id="zones" aria-label="Zone"></div>
-      </div>
-      <div class="ptr" id="ptr" aria-hidden="true"><div class="ptr-spin"></div></div>
-      <div class="list" id="list"></div>
+      </div></div>
     </div>`;
     const $ = (id) => r.getElementById(id);
     Object.assign(this, { $player: $("player"), $frame: $("frame"), $video: $("video"), $box: $("mbox"), $still: $("still"), $play: $("play"),
@@ -426,7 +426,10 @@ class BestNestHistoryCard extends HTMLElement {
     this.$menu.addEventListener("click", (e) => { const b = e.target.closest("[data-day]"); if (!b) return;
       this._menu(false); this._pickDay(b.dataset.day); });
     r.addEventListener("click", (e) => { if (!this.$menu.hidden && !e.composedPath().includes(this.$menu)) this._menu(false); });
-    this.$filt.addEventListener("click", () => { this.$filters.hidden = !this.$filters.hidden; this._filtOn(); this._chipsToOn(); });
+    this.$filt.addEventListener("click", () => {
+      this.$filters.hidden = !this.$filters.hidden; this._filtOn(); this._chipsToOn();
+      if (!this.$filters.hidden && this.$list.scrollTop > 0) this.$list.scrollTo({ top: 0, behavior: calm() ? "auto" : "smooth" });   // (at the list's top)
+    });
     this.$cams.addEventListener("click", (e) => { const b = e.target.closest("[data-cam]"); if (!b) return;
       this._cam = b.dataset.cam || null; this._picked = false;
       // A type or zone this camera never had is let go (owner 2026-12-06: Sidewalk/Street stayed on for the doorbell)
@@ -816,10 +819,17 @@ class BestNestHistoryCard extends HTMLElement {
     }).join("") || `<div class="mi">Nothing recorded yet</div>`;
   }
 
+  // The list's events, after the filter rows: those are the top of the list, so they scroll away with it (owner
+  // 2026-12-08: no room for events). They stay in place (taken out, a chip row would lose its sideways scroll).
+  _setList(html) {
+    for (const n of [...this.$list.childNodes]) if (n !== this.$filters) n.remove();
+    this.$list.insertAdjacentHTML("beforeend", html);
+  }
+
   _renderList(vis) {
     const keep = this.$list.scrollTop;
     const scope = this.c.scope ? ` (${this.c.scope})` : "";
-    if (!this._day) { this.$list.innerHTML = `<div class="empty">Nothing recorded yet. Camera events show up here as they happen${esc(scope)}.</div>`; return; }
+    if (!this._day) { this._setList(`<div class="empty">Nothing recorded yet. Camera events show up here as they happen${esc(scope)}.</div>`); return; }
     const filtered = !!(this._kind || this._zone);
     const multi = new Set((this._items || []).map((i) => i.s)).size > 1 && !this._cam;
     const byDay = new Map();
@@ -850,7 +860,7 @@ class BestNestHistoryCard extends HTMLElement {
         `${this._kind || this._zone ? "No events match the filter" : `Nothing from the ${esc(this._camName(this._cam || "").toLowerCase())} camera in the last ${esc(String(this.c.keep_days))} days`}</div></div></div>`;
     if (!this._moreDays())
       h += `<div class="foot">${esc([this.c.scope && this.c.scope.replace(/^./, (c) => c.toUpperCase()), `kept ${this.c.keep_days} days`].filter(Boolean).join(" · "))}</div>`;
-    this.$list.innerHTML = h;
+    this._setList(h);
     this.$list.scrollTop = keep;
     // New events (and day headings) slide in, one after another; ones already shown stay still when the list redraws.
     // The list often redraws a few times as it loads: a row still sliding in carries on from where it was. Rows there
@@ -1226,7 +1236,11 @@ class BestNestPanel extends HTMLElement {
       .body { position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
       /* the grid kept behind a camera's page: inside the screen, so it doesn't make the page scroll (owner 2026-12-07: a
          swipe on a camera's page moved the whole page up over an empty space) */
-      .body > .behind { position: absolute; inset: 0; overflow: hidden; visibility: hidden; pointer-events: none; z-index: -1; }
+      .body > .behind { position: absolute; inset: 0; overflow: hidden; visibility: hidden; opacity: 0; pointer-events: none; z-index: -1; }
+      /* opening a camera: a still of its picture where it was, fading out while the player grows from there (owner
+         2026-12-08: the grid's picture "popped away"; an iPhone kept drawing the hidden grid's videos until the end) */
+      .ghost { position: fixed; z-index: 10; border-radius: 22px; overflow: hidden; pointer-events: none; background: #000; }
+      .ghost canvas { width: 100%; height: 100%; display: block; }
       .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 18px;
               padding: 6px 12px calc(16px + env(safe-area-inset-bottom, 0px)); max-width: 1600px; margin: 0 auto; }
       .cam { min-width: 0; }
@@ -1316,6 +1330,7 @@ class BestNestPanel extends HTMLElement {
     const tile = cam && (this._tiles || []).find((t) => t.s === cam);
     const inner = tile && tile.card._inner;
     const from = tile && !calm() ? tile.card.getBoundingClientRect() : null;   // where the camera was, to grow from
+    const ghost = from ? this._ghost(inner, from) : null;
     this._openCam = cam || null;
     // (only one that is showing its picture: a camera still connecting starts afresh there, see goHistory)
     if (inner && inner.video && inner.__good && !window.__camHandoff)
@@ -1344,17 +1359,43 @@ class BestNestPanel extends HTMLElement {
     if (!from) return;
     const card = this._card;
     let tries = 0;
+    const fade = () => {
+      if (!ghost || ghost._gone) return;
+      ghost._gone = true;
+      if (!ghost.animate) { ghost.remove(); return; }
+      ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, easing: "ease-out", fill: "forwards" }).onfinish = () => ghost.remove();
+    };
+    setTimeout(fade, 1500);   // whatever happens, it never stays
     const go = () => {
       const frame = card.$frame, player = card.$player;
-      if (!frame || !player) return;
+      if (!frame || !player) return fade();
       if (player.hidden || !frame.offsetWidth) {
         if (++tries < 45) { frame.style.visibility = "hidden"; return requestAnimationFrame(go); }
-        frame.style.visibility = ""; return;
+        frame.style.visibility = ""; return fade();
       }
       frame.style.visibility = "";
       resize(frame, from, frame.getBoundingClientRect());
+      fade();
     };
     go();
+  }
+
+  // A still of a camera's picture at its place in the grid (its live frame, else its snapshot), on top of everything.
+  _ghost(inner, r) {
+    const g = document.createElement("div");
+    g.className = "ghost";
+    Object.assign(g.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+    const v = inner && inner.video;
+    try {
+      if (!v || !v.videoWidth) return null;
+      const c = document.createElement("canvas"), d = Math.min(2, window.devicePixelRatio || 1);
+      c.width = Math.round(r.width * d); c.height = Math.round(r.height * d);
+      const s = Math.max(c.width / v.videoWidth, c.height / v.videoHeight), w = v.videoWidth * s, h = v.videoHeight * s;
+      c.getContext("2d").drawImage(v, (c.width - w) / 2, (c.height - h) / 2, w, h);
+      g.appendChild(c);
+    } catch (e) { return null; }
+    this.shadowRoot.appendChild(g);
+    return g;
   }
 
   _historyCard() {
