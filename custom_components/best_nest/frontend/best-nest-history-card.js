@@ -1216,6 +1216,8 @@ class BestNestPanel extends HTMLElement {
               color: var(--primary-text-color); }
       /* the header is part of the page, as in the iPhone's own apps (no coloured bar) */
       .hdr { flex: 0 0 auto; background: var(--primary-background-color); color: var(--primary-text-color); }
+      /* a camera's page is the whole screen, as Nest's: no title or tabs, its own Back arrow (owner 2026-12-08) */
+      :host([incam]) .hdr { display: none; }
       /* no safe-area padding here: Home Assistant already puts a custom panel below the status bar (owner 2026-12-06:
          a second status bar's worth of blank space above the header on the iPhone) */
       .bar { display: flex; align-items: center; height: var(--header-height, 56px); padding: 0 4px 0 4px; gap: 4px; }
@@ -1339,6 +1341,7 @@ class BestNestPanel extends HTMLElement {
       window.__camHandoff = { stream: cam, card: inner, parent: inner.parentNode, next: inner.nextSibling, t: Date.now() };
     this._historyCard();
     this._card.toggleAttribute("noback", noback);
+    this.toggleAttribute("incam", !!cam);
     // Hidden but still laid out where it was (display: none made the players drop and reconnect their streams); the
     // grid's scroll position is kept for coming back.
     for (const n of [...this.$body.children]) {
@@ -1353,6 +1356,7 @@ class BestNestPanel extends HTMLElement {
       for (const n of [...this.$body.children]) if (n !== this._card && n.classList.contains("behind")) n.remove();
     }, KEEP_GRID_MS);
     this._card.hass = this._hass;
+    if (this._card._fit) this._card._fit();   // its height, now the header is gone (or back)
     if (this._card._backVis) this._card._backVis();
     if (calm()) return;
     // Opened from a camera in the grid: its picture grows from there into the player, and that's all (owner
@@ -1420,6 +1424,7 @@ class BestNestPanel extends HTMLElement {
     const openCam = this._openCam, frame = this._card && this._card.parentNode && this._card.$frame;
     const from = openCam && frame && !calm() ? frame.getBoundingClientRect() : null;
     this._openCam = null;
+    this.removeAttribute("incam");
     if (this._card && this._card.parentNode) this._card.remove();   // first: a camera on the timeline goes home
     const show = (grid) => {
       for (const n of [...this.$body.children]) if (n !== grid) n.remove();   // other tabs' grids stop
