@@ -1,4 +1,4 @@
-From b803d865b5805ea473b9a5b5ca7e3c80ca901f7f Mon Sep 17 00:00:00 2001
+From 19cbb5e0e695f1e43918c87a4b4dce42d579bd71 Mon Sep 17 00:00:00 2001
 From: papptronix <papptronix@users.noreply.github.com>
 Date: Mon, 7 Dec 2026 21:39:17 -0800
 Subject: [PATCH] nest: take turns for Google's camera command limit (10 a
@@ -9,13 +9,13 @@ Nest integration); a stream start waits up to 45 s instead of failing, and
 after a 429 nothing goes to Google until its minute is over. Extends (a stream
 that plays) never wait.
 ---
- pkg/nest/api.go        | 114 +++++++++++++++++++++++++++++++++--------
- pkg/nest/limit_test.go |  80 +++++++++++++++++++++++++++++
- 2 files changed, 173 insertions(+), 21 deletions(-)
+ pkg/nest/api.go        | 133 ++++++++++++++++++++++++++++++++++-------
+ pkg/nest/limit_test.go | 100 +++++++++++++++++++++++++++++++
+ 2 files changed, 212 insertions(+), 21 deletions(-)
  create mode 100644 pkg/nest/limit_test.go
 
 diff --git a/pkg/nest/api.go b/pkg/nest/api.go
-index 35a5331..d8b8d6c 100644
+index 35a5331..96e48d3 100644
 --- a/pkg/nest/api.go
 +++ b/pkg/nest/api.go
 @@ -4,6 +4,7 @@ import (
@@ -26,7 +26,7 @@ index 35a5331..d8b8d6c 100644
  	"log"
  	"net/http"
  	"net/url"
-@@ -70,14 +71,77 @@ func shortID(id string) string {
+@@ -70,14 +71,93 @@ func shortID(id string) string {
  	return id
  }
  
@@ -40,8 +40,11 @@ index 35a5331..d8b8d6c 100644
 +// over (Google throttles "until the end of the minute that began with the first command").
 +const (
 +	cmdWindow = time.Minute
-+	cmdBudget = 8                // of Google's 10: two left for Home Assistant's own Nest integration
-+	startWait = 45 * time.Second // the longest a stream start waits for its turn
++	cmdBudget = 8 // of Google's 10: two left for Home Assistant's own Nest integration
++	// The longest a stream start waits for its turn: more than a minute, so a start never fails only because the last
++	// minute's 8 turns are taken (the next one is at most a minute away). 45 s did (2026-12-07: two cameras gave up at
++	// once with "next turn in 57s", and their cards sat on the snapshot for minutes of retries).
++	startWait = cmdWindow + 10*time.Second
 +)
 +
  var (
@@ -59,6 +62,14 @@ index 35a5331..d8b8d6c 100644
 +// takeTurn waits until a command may go to Google, or fails if that's after deadline. urgent (keeping a playing stream
 +// alive) goes at once and only counts: a camera that plays isn't dropped for one that hasn't started.
 +func takeTurn(deadline time.Time, urgent bool) error {
++	_, err := takeTurnFor(deadline, urgent, "")
++	return err
++}
++
++// takeTurnFor is takeTurn that also says how many of the minute's turns are used (with this one), and logs a wait once
++// for device who.
++func takeTurnFor(deadline time.Time, urgent bool, who string) (int, error) {
++	logged := false
 +	for {
 +		cmdMu.Lock()
 +		now := time.Now()
@@ -77,12 +88,17 @@ index 35a5331..d8b8d6c 100644
 +		}
 +		if wait <= 0 {
 +			cmdTimes = append(cmdTimes, now)
++			n := len(cmdTimes)
 +			cmdMu.Unlock()
-+			return nil
++			return n, nil
 +		}
 +		cmdMu.Unlock()
 +		if now.Add(wait).After(deadline) {
-+			return fmt.Errorf("%w (next turn in %s)", ErrRateLimited, wait.Round(time.Second))
++			return 0, fmt.Errorf("%w (next turn in %s)", ErrRateLimited, wait.Round(time.Second))
++		}
++		if who != "" && !logged {
++			logged = true
++			log.Printf("[nest] Google's camera command limit: device %s waits %s for its turn", who, wait.Round(time.Second))
 +		}
 +		time.Sleep(wait + 50*time.Millisecond)
 +	}
@@ -109,7 +125,7 @@ index 35a5331..d8b8d6c 100644
  
  type Auth struct {
  	AccessToken string
-@@ -226,17 +290,16 @@ func (a *API) ExchangeSDP(projectID, deviceID, offer string) (string, error) {
+@@ -226,17 +306,19 @@ func (a *API) ExchangeSDP(projectID, deviceID, offer string) (string, error) {
  	uri := "https://smartdevicemanagement.googleapis.com/v1/enterprises/" +
  		projectID + "/devices/" + deviceID + ":executeCommand"
  
@@ -129,14 +145,17 @@ index 35a5331..d8b8d6c 100644
 +	// that 3 times: up to 6 minutes before a viewer saw an error.)
 +	deadline := time.Now().Add(startWait)
  	for attempt := 1; ; attempt++ {
-+		if err := takeTurn(deadline, false); err != nil {
++		n, err := takeTurnFor(deadline, false, shortID(deviceID))
++		if err != nil {
 +			log.Printf("[nest] stream start waits too long: %v (device %s)", err, shortID(deviceID))
 +			return "", err
 +		}
++		// every start, so a burst can be traced (Google allows 10 commands a minute for the whole home)
++		log.Printf("[nest] stream start (device %s, %d of %d this minute)", shortID(deviceID), n, cmdBudget)
  		req, err := http.NewRequest("POST", uri, bytes.NewReader(b))
  		if err != nil {
  			return "", err
-@@ -257,6 +320,13 @@ func (a *API) ExchangeSDP(projectID, deviceID, offer string) (string, error) {
+@@ -257,6 +339,13 @@ func (a *API) ExchangeSDP(projectID, deviceID, offer string) (string, error) {
  			se := statusError(res)
  			res.Body.Close()
  			log.Printf("[nest] stream start failed: %s (attempt %d, device %s)", se.Status, attempt, shortID(deviceID))
@@ -150,7 +169,7 @@ index 35a5331..d8b8d6c 100644
  			if attempt < 2 {
  				switch se.Code {
  				case 401:
-@@ -264,7 +334,7 @@ func (a *API) ExchangeSDP(projectID, deviceID, offer string) (string, error) {
+@@ -264,7 +353,7 @@ func (a *API) ExchangeSDP(projectID, deviceID, offer string) (string, error) {
  						return "", err
  					}
  					continue
@@ -159,7 +178,7 @@ index 35a5331..d8b8d6c 100644
  					wait := 4 * time.Second
  					if se.RetryAfter > 0 {
  						wait = min(se.RetryAfter, 10*time.Second)
-@@ -273,11 +343,6 @@ func (a *API) ExchangeSDP(projectID, deviceID, offer string) (string, error) {
+@@ -273,11 +362,6 @@ func (a *API) ExchangeSDP(projectID, deviceID, offer string) (string, error) {
  					continue
  				}
  			}
@@ -171,7 +190,7 @@ index 35a5331..d8b8d6c 100644
  			return "", se
  		}
  
-@@ -367,6 +432,7 @@ func (a *API) ExtendStream() error {
+@@ -367,6 +451,7 @@ func (a *API) ExtendStream() error {
  
  	req.Header.Set("Authorization", "Bearer "+a.Token)
  
@@ -179,7 +198,7 @@ index 35a5331..d8b8d6c 100644
  	client := httpAPI
  	res, err := client.Do(req)
  	if err != nil {
-@@ -375,6 +441,9 @@ func (a *API) ExtendStream() error {
+@@ -375,6 +460,9 @@ func (a *API) ExtendStream() error {
  	defer res.Body.Close()
  
  	if res.StatusCode != 200 {
@@ -189,7 +208,7 @@ index 35a5331..d8b8d6c 100644
  		return statusError(res)
  	}
  
-@@ -420,6 +489,9 @@ func (a *API) GenerateRtspStream(projectID, deviceID string) (string, error) {
+@@ -420,6 +508,9 @@ func (a *API) GenerateRtspStream(projectID, deviceID string) (string, error) {
  
  	req.Header.Set("Authorization", "Bearer "+a.Token)
  
@@ -201,10 +220,10 @@ index 35a5331..d8b8d6c 100644
  	if err != nil {
 diff --git a/pkg/nest/limit_test.go b/pkg/nest/limit_test.go
 new file mode 100644
-index 0000000..51f2290
+index 0000000..0117432
 --- /dev/null
 +++ b/pkg/nest/limit_test.go
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,100 @@
 +package nest
 +
 +import (
@@ -284,6 +303,26 @@ index 0000000..51f2290
 +		t.Fatalf("no commands of ours: pause %s, want a minute", w)
 +	}
 +	resetTurns()
++}
++
++// A start never gives up only because the minute's turns are taken: the next turn is at most a minute away.
++func TestStartWaitsOutAFullMinute(t *testing.T) {
++	if startWait <= cmdWindow {
++		t.Fatalf("startWait %s must be longer than the %s window", startWait, cmdWindow)
++	}
++}
++
++// takeTurnFor counts the turns used this minute.
++func TestTakeTurnForCounts(t *testing.T) {
++	cmdMu.Lock()
++	cmdTimes, cmdPause = nil, time.Time{}
++	cmdMu.Unlock()
++	for want := 1; want <= 3; want++ {
++		n, err := takeTurnFor(time.Now(), false, "x")
++		if err != nil || n != want {
++			t.Fatalf("turn %d: got %d, %v", want, n, err)
++		}
++	}
 +}
 -- 
 2.50.1 (Apple Git-155)
