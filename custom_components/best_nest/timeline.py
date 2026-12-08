@@ -49,11 +49,20 @@ MERGE_BEFORE, MERGE_AFTER = 30, 120   # s: a recording joins the entry of an eve
 SEEN_KEEP = 600
 TITLES = {"person": "Person seen", "ring": "Doorbell", "motion": "Motion", "sound": "Sound", "open": "Opened",
           "unlock": "Unlocked", "close": "Closed", "lock": "Locked"}
-PROMPT = ("A home camera's picture for a 'what happened while we were away' timeline entry: \"{text}\" at {when}. In "
-          "at most 8 words, say what the picture actually shows that matters: who or what (a delivery driver leaving a "
-          "box, someone walking a dog past, a cat, a car pulling in, headlights, nobody visible), never the camera or "
-          "the picture itself. The picture may be zoomed in on what moved. Never guess who a person is. {cars}"
-          "Sentence case, no full stop.")
+# The camera's own label is only what set the entry off, and Nest is often wrong indoors at night: a blanket on a
+# sofa in night vision came back as "Person lying on the couch" two nights running (owner 2026-12-08). So: a person
+# only when one is plainly there.
+PROMPT = ("A home camera's picture for a 'what happened while we were away' timeline entry. The camera flagged "
+          "\"{text}\" at {when}, but its label is often wrong, most of all indoors and in night vision. In at most 8 "
+          "words, say what the picture actually shows that matters: who or what (a delivery driver leaving a box, "
+          "someone walking a dog past, a cat, a car pulling in, headlights), never the camera or the picture itself. "
+          "Only mention a person you can plainly see (a head, arms or legs, a body); blankets, pillows, coats or "
+          "shadows on furniture are not people. In night vision a draped blanket or cushions on a sofa or bed often look "
+          "like someone lying down, its folds like legs or feet: treat such a shape as a blanket unless a head or face "
+          "is unmistakable. If nobody is plainly there, "
+          "say 'No one visible'. The picture may be "
+          "zoomed in on what moved. Never guess who a person is. {cars}Sentence case, no full stop. Reply with the "
+          "caption only.")
 
 
 def slug(z: str) -> str:
@@ -389,6 +398,8 @@ class Timeline:
             return
         out = (resp or {}).get("data") if isinstance(resp, dict) else None
         if isinstance(out, str) and out.strip():
+            # The caption only: when the AI thinks aloud first, its answer is the last line.
+            out = [ln for ln in out.strip().splitlines() if ln.strip()][-1]
             entry["c"] = out.strip().strip('"')[:160]
             self._changed()
             self.hass.bus.async_fire("bestnest_timeline_caption", {"look": entry.get("look"), "b": entry.get("b"),
