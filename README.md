@@ -14,7 +14,7 @@ streams that keep working, all inside Home Assistant.
 
 *Want more than just a live view of your Nest cameras in Home Assistant? This is the package for you.*
 
-<p align="center"><img src="docs/screens.png" alt="Best Nest Camera on three phones: the Outside tab live, a doorbell alert held open with the AI's description of a delivery and its snooze buttons, and that delivery recorded on the history page with a box following the driver" width="800"></p>
+<p align="center"><img src="docs/screens.png" alt="Best Nest Camera on three phones: the Outside tab live, a doorbell alert pressed and held (live picture, the AI's description of a delivery, snooze buttons), and that delivery recorded on the history page with a box following the driver" width="800"></p>
 
 ## Why Best Nest Camera
 
