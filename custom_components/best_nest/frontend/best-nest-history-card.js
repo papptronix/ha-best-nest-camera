@@ -376,8 +376,9 @@ class BestNestHistoryCard extends HTMLElement {
          events scroll under it, a frosted band across the whole width. */
       :host([fill]) .dh { position: sticky; top: -4px; z-index: 3; margin: 0 -12px; padding-left: 22px; padding-right: 22px;
                           transition: background-color .2s ease; }
-      :host([fill]) .dh.stuck { background-color: color-mix(in srgb, var(--primary-background-color) 72%, transparent);
-                                -webkit-backdrop-filter: blur(20px) saturate(1.5); backdrop-filter: blur(20px) saturate(1.5); }
+      /* pinned: solid, and reaching up over the list's top padding, so no event shows above or through it (owner
+         2026-12-08: "list under the day banner") */
+      :host([fill]) .dh.stuck { background-color: var(--primary-background-color); box-shadow: 0 -16px 0 var(--primary-background-color); }
       .row.none { cursor: default; }
       .th.ico { display: flex; align-items: center; justify-content: center; color: var(--secondary-text-color); --mdc-icon-size: 36px; }
 
