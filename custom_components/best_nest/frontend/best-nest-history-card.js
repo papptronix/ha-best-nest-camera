@@ -249,16 +249,10 @@ class BestNestHistoryCard extends HTMLElement {
                --ha-card-border-radius: 18px;
                max-height: 42vh; margin: 0 auto; }
       .frame.portrait { aspect-ratio: 3 / 4; }
-      /* a camera's page, as the Nest app's (owner 2026-12-08): the picture edge to edge at the top, the day and buttons
-         below it, and one plain colour from there down (no glow) */
-      :host([page]) .player { padding: 0; }
+      /* a camera's page, as the Nest app's (owner 2026-12-08): the picture (inset, rounded: not edge to edge, owner), the
+         day and buttons below it apart from it, and one plain colour from there down (no glow) */
+      :host([page]) .frame { max-height: 36vh; }
       :host([page]) .player::before { display: none; }
-      :host([page]) .frame { width: 100%; max-height: 42vh; margin: 0; border-radius: 0; --ha-card-border-radius: 0; }
-      :host([page]) .frame.portrait { aspect-ratio: auto; height: 40vh; }
-      /* a tall doorbell in the wide frame: in the middle, black either side */
-      :host([page]) .frame.portrait > webrtc-camera, :host([page]) .frame.portrait > .bncard,
-      :host([page]) .frame.portrait > .bnlive { left: 50%; right: auto; width: calc(40vh * 3 / 4); translate: -50% 0; }
-      :host([page]) .frame.portrait img { object-fit: contain; }
       :host([page]) .bar { padding-bottom: 12px; box-shadow: inset 0 -.5px 0 rgba(127,127,127,.3); }
       :host([page]) .list { padding-top: 10px; }
       /* the AI search: a field under the day, and a line over what it found */
