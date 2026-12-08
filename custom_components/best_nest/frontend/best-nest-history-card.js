@@ -134,6 +134,7 @@ class BestNestHistoryCard extends HTMLElement {
       // From the card's top to the screen's bottom edge (the panel's own height isn't set): measured, and again on a
       // resize or a turn of the phone.
       this._fit = () => {
+        if (!this.isConnected) return;
         const top = Math.max(0, this.getBoundingClientRect().top + (window.scrollY || 0));
         this.style.setProperty("--page-h", `${Math.round(window.innerHeight - top)}px`);
       };
@@ -1190,6 +1191,14 @@ class BestNestPanel extends HTMLElement {
   disconnectedCallback() {
     window.removeEventListener("location-changed", this._onLoc);
     window.removeEventListener("popstate", this._onLoc);
+    this._lockScroll(false);   // other pages scroll as ever
+  }
+
+  // The window's own scrolling off (a camera's page) or back as it was.
+  _lockScroll(on) {
+    const el = document.documentElement;
+    if (on && !this._locked) { this._locked = { v: el.style.overflow }; el.style.overflow = "hidden"; }
+    else if (!on && this._locked) { el.style.overflow = this._locked.v; this._locked = null; }
   }
 
   set narrow(n) { this._narrow = n; if (this._menuBtn) this._menuBtn.narrow = n; }
@@ -1365,6 +1374,11 @@ class BestNestPanel extends HTMLElement {
       for (const n of [...this.$body.children]) if (n !== this._card && n.classList.contains("behind")) n.remove();
     }, KEEP_GRID_MS);
     this._card.hass = this._hass;
+    // A camera's page starts at the top of the screen, whatever the grid was scrolled to (that's kept for Back), and
+    // the window stays put while it's open: on the iPhone app Home Assistant leaves ~25 px of room around the panel,
+    // enough to drag the page under the status bar (owner 2026-12-08). Only its event list scrolls.
+    if (cam && window.scrollY) window.scrollTo(0, 0);
+    this._lockScroll(!!cam);
     if (this._card._fit) this._card._fit();   // its height, now the header is gone (or back)
     if (this._card._backVis) this._card._backVis();
     if (calm()) return;
@@ -1434,6 +1448,7 @@ class BestNestPanel extends HTMLElement {
     const from = openCam && frame && !calm() ? frame.getBoundingClientRect() : null;
     this._openCam = null;
     this.removeAttribute("incam");
+    this._lockScroll(false);   // (before the grid's scroll comes back)
     if (this._card && this._card.parentNode) this._card.remove();   // first: a camera on the timeline goes home
     const show = (grid) => {
       for (const n of [...this.$body.children]) if (n !== grid) n.remove();   // other tabs' grids stop
