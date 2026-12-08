@@ -47,7 +47,7 @@ LOOKS_KEEP = 1800       # s: street looks kept
 ENTRY_REPEAT = 180      # s: the same camera + kind + zone isn't noted again
 MERGE_BEFORE, MERGE_AFTER = 30, 120   # s: a recording joins the entry of an event this close
 SEEN_KEEP = 600
-TITLES = {"person": "Person seen", "ring": "Doorbell rang", "motion": "Motion", "sound": "Sound", "open": "Opened",
+TITLES = {"person": "Person seen", "ring": "Doorbell", "motion": "Motion", "sound": "Sound", "open": "Opened",
           "unlock": "Unlocked", "close": "Closed", "lock": "Locked"}
 PROMPT = ("A home camera's picture for a 'what happened while we were away' timeline entry: \"{text}\" at {when}. In "
           "at most 8 words, say what the picture actually shows that matters: who or what (a delivery driver leaving a "

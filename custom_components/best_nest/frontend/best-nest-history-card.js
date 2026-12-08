@@ -108,7 +108,7 @@ const missedText = (it) => (it.kinds.includes("person") || it.kinds.includes("ri
 
 function title(it) {
   const door = it.doors[0] || "Door";
-  const name = { ring: "Doorbell rang", person: "Person", open: `${door} opened`, unlock: `${door} unlocked`,
+  const name = { ring: "Doorbell", person: "Person", open: `${door} opened`, unlock: `${door} unlocked`,
                  motion: "Motion", sound: "Sound", test: "Test" };
   return PRIORITY.filter((k) => it.kinds.includes(k)).slice(0, 2).map((k) => name[k]).join(" · ");
 }
@@ -1030,7 +1030,7 @@ window.customCards.push({ type: "best-nest-history-card", name: "Best Nest Camer
 const HISTORY_TAB = "history";
 const KEEP_GRID_MS = 30000;   // a tab's cameras keep playing this long while you look at one camera's timeline
 const slug = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "tab";
-const EVENT_KIND = { camera_person: "Person", camera_motion: "Motion", camera_sound: "Sound", ring: "Doorbell ring", chime: "Doorbell ring" };
+const EVENT_KIND = { camera_person: "Person", camera_motion: "Motion", camera_sound: "Sound", ring: "Doorbell", chime: "Doorbell" };
 
 class BestNestPanel extends HTMLElement {
   constructor() {
