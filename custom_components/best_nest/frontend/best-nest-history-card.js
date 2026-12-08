@@ -177,6 +177,7 @@ class BestNestHistoryCard extends HTMLElement {
     }
     this._cam = cam; this._kind = null; this._zone = null; this._picked = false;
     this._fromNav = true;
+    if (this.$sbox) this._endSearch();
     // A camera's timeline opens with its filter closed: the filter button shows them (owner 2026-12-08; open 12-06 to 12-08)
     this._openFilters = false;
     if (this.$filters) this.$filters.hidden = true;
@@ -248,7 +249,31 @@ class BestNestHistoryCard extends HTMLElement {
                --ha-card-border-radius: 18px;
                max-height: 42vh; margin: 0 auto; }
       .frame.portrait { aspect-ratio: 3 / 4; }
-      :host([page]) .frame { max-height: 36vh; }   /* a camera's page: room for its events (owner 2026-12-08) */
+      /* a camera's page, as the Nest app's (owner 2026-12-08): the picture edge to edge at the top, the day and buttons
+         below it, and one plain colour from there down (no glow) */
+      :host([page]) .player { padding: 0; }
+      :host([page]) .player::before { display: none; }
+      :host([page]) .frame { width: 100%; max-height: 42vh; margin: 0; border-radius: 0; --ha-card-border-radius: 0; }
+      :host([page]) .frame.portrait { aspect-ratio: auto; height: 40vh; }
+      /* a tall doorbell in the wide frame: in the middle, black either side */
+      :host([page]) .frame.portrait > webrtc-camera, :host([page]) .frame.portrait > .bncard,
+      :host([page]) .frame.portrait > .bnlive { left: 50%; right: auto; width: calc(40vh * 3 / 4); translate: -50% 0; }
+      :host([page]) .frame.portrait img { object-fit: contain; }
+      :host([page]) .bar { padding-bottom: 12px; box-shadow: inset 0 -.5px 0 rgba(127,127,127,.3); }
+      :host([page]) .list { padding-top: 10px; }
+      /* the AI search: a field under the day, and a line over what it found */
+      .sbox { display: flex; align-items: center; gap: 8px; margin: 10px 12px 2px; padding: 0 6px 0 14px; height: 44px;
+              border-radius: 22px; background: var(--bg); flex: 0 0 auto; color: var(--secondary-text-color); }
+      .sbox[hidden] { display: none; }
+      .sbox input { flex: 1; min-width: 0; border: 0; outline: none; background: none; color: var(--primary-text-color);
+                    font: inherit; font-size: 16px; }
+      .sbox input::-webkit-search-cancel-button { display: none; }
+      .sbox .sx { width: 34px; height: 34px; border: 0; border-radius: 50%; background: none; color: inherit; cursor: pointer;
+                  display: inline-flex; align-items: center; justify-content: center; }
+      .sres { display: flex; align-items: center; gap: 10px; padding: 8px 10px 4px; font-size: 14px; color: var(--secondary-text-color); }
+      .sres .spin { width: 16px; height: 16px; border-radius: 50%; flex: none; animation: ptrspin .8s linear infinite;
+                    border: 2px solid color-mix(in srgb, var(--primary-text-color) 15%, transparent); border-top-color: var(--primary-text-color); }
+      .row .why { color: var(--secondary-text-color); font-size: 13px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .frame video, .frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
       .frame img { object-fit: cover; }
       .frame img:not(.ok) { visibility: hidden; }
@@ -402,8 +427,12 @@ class BestNestHistoryCard extends HTMLElement {
           <ha-icon icon="mdi:calendar-blank-outline"></ha-icon><span id="daylabel">Today</span></button>
         <div class="sp"></div>
         <button class="round" id="filt" aria-label="Filter events" aria-expanded="false"><ha-icon icon="mdi:filter-variant"></ha-icon></button>
+        <button class="round" id="sbtn" aria-label="Search events" hidden><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="10" cy="11.5" r="5.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M14.3 15.8 19.5 21" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path fill="currentColor" d="M18.5 1.8l.95 2.25 2.25.95-2.25.95-.95 2.25-.95-2.25-2.25-.95 2.25-.95z"/></svg></button>
         <div class="menu" id="daymenu" role="listbox" aria-label="Day" hidden></div>
       </div>
+      <form class="sbox" id="sbox" hidden><ha-icon icon="mdi:magnify"></ha-icon>
+        <input id="sq" type="search" enterkeyhint="search" autocomplete="off" placeholder="Find, e.g. a delivery, a white car" aria-label="Search events">
+        <button type="button" class="sx" id="sx" aria-label="Close search"><ha-icon icon="mdi:close"></ha-icon></button></form>
       <div class="ptr" id="ptr" aria-hidden="true"><div class="ptr-spin"></div></div>
       <div class="list" id="list"><div class="filters" id="filters" hidden>
         <div class="chips" id="cams" aria-label="Camera"></div>
@@ -415,7 +444,15 @@ class BestNestHistoryCard extends HTMLElement {
     Object.assign(this, { $player: $("player"), $frame: $("frame"), $video: $("video"), $box: $("mbox"), $still: $("still"), $play: $("play"),
       $pill: $("pill"), $daybtn: $("daybtn"), $daylabel: $("daylabel"), $menu: $("daymenu"), $filt: $("filt"),
       $filters: $("filters"), $cams: $("cams"), $kinds: $("kinds"), $zones: $("zones"), $list: $("list"),
-      $back: $("back"), $livebtn: $("livebtn") });
+      $back: $("back"), $livebtn: $("livebtn"), $sbtn: $("sbtn"), $sbox: $("sbox"), $sq: $("sq") });
+    // The AI search (owner 2026-12-08): what you ask for, among the camera picked's events (or every camera's), the
+    // filters left aside
+    this.$sbtn.addEventListener("click", () => {
+      if (this.$sbox.hidden) { this.$sbox.hidden = false; this.$sbtn.classList.add("on"); this.$sq.focus(); }
+      else this._endSearch();
+    });
+    r.getElementById("sx").addEventListener("click", () => this._endSearch());
+    this.$sbox.addEventListener("submit", (e) => { e.preventDefault(); this.$sq.blur(); this._runSearch(this.$sq.value); });
     this._backVis();
     this.$back.addEventListener("click", () => history.back());
     this.$livebtn.addEventListener("click", () => { this._picked = false; this._render(); });
@@ -433,6 +470,7 @@ class BestNestHistoryCard extends HTMLElement {
       const all = this._allItems();
       if (this._kind && !all.some((i) => this._match(i, { kind: false }) && i.group === this._kind)) this._kind = null;
       if (this._zone && !all.some((i) => this._match(i, { zone: false }) && this._inZone(i, this._zone))) this._zone = null;
+      if (this._search && this._search.cam !== (this._cam || null)) { this._runSearch(this._search.q); return; }
       this._render(); });
     this.$kinds.addEventListener("click", (e) => { const b = e.target.closest("[data-kind]"); if (!b) return;
       this._kind = b.dataset.kind || null; this._render(); });
@@ -668,6 +706,7 @@ class BestNestHistoryCard extends HTMLElement {
   }
 
   _moreDays() {
+    if (this._search) return false;   // a search's results are every kept day's already
     const all = this._allDays(), shown = this._shownDays();
     return shown.length && all.indexOf(shown[shown.length - 1]) < all.length - 1;
   }
@@ -717,7 +756,38 @@ class BestNestHistoryCard extends HTMLElement {
   // Every kept day's events (the chips count these: the same numbers however far the list is scrolled).
   _allItems() { return this._allDays().flatMap((d) => dayCache.get(`${this.c.root}/${d}`) || []); }
 
-  _visible() { return (this._items || []).filter((i) => this._match(i)); }
+  _visible() {
+    const f = this._search && this._search.found;
+    if (f) return this._allItems().filter((i) => (!this._cam || i.s === this._cam) && f.has(`${i.day}/${i.base}`)).sort((a, b) => b.t - a.t);
+    return (this._items || []).filter((i) => this._match(i));
+  }
+
+  async _runSearch(q) {
+    q = (q || "").trim();
+    if (!q) return;
+    const run = this._search = { q, busy: true, cam: this._cam || null };
+    this._render(); this.$list.scrollTop = 0;
+    let r;
+    try { r = await this._ws({ type: "best_nest/search", query: q, camera: this._cam || null }); }
+    catch (e) { r = { error: "ai_failed" }; }
+    if (this._search !== run) return;   // closed, or another search since
+    run.busy = false;
+    run.error = r.error || null;
+    run.why = new Map((r.matches || []).map((m) => [`${m.day}/${m.base}`, m.why || ""]));
+    run.found = run.error ? null : new Set(run.why.keys());
+    // days the list hadn't loaded yet
+    for (const d of new Set((r.matches || []).map((m) => m.day))) if (!dayCache.has(`${this.c.root}/${d}`)) await this._loadDay(d).catch(() => {});
+    if (this._search !== run) return;
+    this._picked = false;
+    this._render(); this.$list.scrollTop = 0;
+  }
+
+  _endSearch() {
+    if (!this._search && this.$sbox.hidden) return;
+    this._search = null;
+    this.$sbox.hidden = true; this.$sq.value = ""; this.$sbtn.classList.remove("on");
+    if (this._root) this._render();
+  }
 
   _zoneName(z) { return z === NOZONE ? "No zone" : (this.c.zones || {})[z] || words(z); }
 
@@ -793,6 +863,7 @@ class BestNestHistoryCard extends HTMLElement {
     this.$zones.innerHTML = zones.length > 1 ? [chip("zone", "", "All zones", !this._zone)]
       .concat(zones.map((z) => chip("zone", z, this._zoneName(z), this._zone === z, inZone(z)))).join("") : "";
     this.$filt.hidden = cams.length < 2 && groups.length < 2 && zones.length < 2;
+    this.$sbtn.hidden = !this.c.ai;
     if (this.$filt.hidden) this.$filters.hidden = true;
     else if (this._openFilters) this.$filters.hidden = false;
     if (this._days && this._items) this._openFilters = false;
@@ -832,11 +903,31 @@ class BestNestHistoryCard extends HTMLElement {
     const scope = this.c.scope ? ` (${this.c.scope})` : "";
     if (!this._day) { this._setList(`<div class="empty">Nothing recorded yet. Camera events show up here as they happen${esc(scope)}.</div>`); return; }
     const filtered = !!(this._kind || this._zone);
-    const multi = new Set((this._items || []).map((i) => i.s)).size > 1 && !this._cam;
+    const S = this._search;
+    const multi = (S || new Set((this._items || []).map((i) => i.s)).size > 1) && !this._cam;
+    const row = (i) => {
+      const l2 = [timeOf(i.t), i.missed ? missedText(i) : i.mp4 || i.nest ? dur(i.len) : "no video"];
+      if (multi) l2.unshift(this._camName(i.s));
+      const why = S && S.why && S.why.get(`${i.day}/${i.base}`);
+      return `<div class="row${i.base === this._sel ? " sel" : ""}${i.missed ? " missed" : ""}" data-b="${esc(i.base)}" role="button" tabindex="0">` +
+        `<div class="th"><img alt="" decoding="async" data-day="${i.day}" data-f="${esc(i.webp || i.jpg || "")}"></div>` +
+        `<div class="tx"><div class="t1">${esc([title(i), this._zoneLabel(i)].filter(Boolean).join(" · "))}</div>` +
+        `<div class="t2">${esc(l2.join(" · "))}</div>${why ? `<div class="why">${esc(why)}</div>` : ""}</div></div>`;
+    };
     const byDay = new Map();
     for (const i of vis) { if (!byDay.has(i.day)) byDay.set(i.day, []); byDay.get(i.day).push(i); }
     let h = "";
-    this._shownDays().forEach((d, k) => {
+    if (S) {
+      // A search: what it found, newest first, each day headed (it may span all of them)
+      const n = this._allItems().filter((i) => !this._cam || i.s === this._cam).length;
+      if (S.busy) h = `<div class="sres"><div class="spin"></div>Looking through ${n} events for “${esc(S.q)}”…</div>`;
+      else if (S.error === "no_ai") h = `<div class="sres">To search, choose an AI task in Best Nest Camera's options.</div>`;
+      else if (S.error) h = `<div class="sres">The search didn't work. Try again.</div>`;
+      else {
+        h = `<div class="sres">${vis.length ? `${vis.length} ${vis.length === 1 ? "event matches" : "events match"}` : "Nothing matches"} “${esc(S.q)}”</div>`;
+        for (const [d, rows] of byDay) h += `<div class="dh" data-day="${d}">${esc(this._dayLabel(d))}</div>` + rows.map(row).join("");
+      }
+    } else this._shownDays().forEach((d, k) => {
       const rows = byDay.get(d) || [];
       if (!rows.length && this._filtered()) return;   // a filtered list only has the days with something in it
       // A heading for each day but the top one (the day button names it), as in the Nest app; a top day with nothing
@@ -847,19 +938,12 @@ class BestNestHistoryCard extends HTMLElement {
           `<div class="tx"><div class="t1">${filtered ? "No events match the filter" : "No events recorded"}</div></div></div>`;
         return;
       }
-      for (const i of rows) {
-        const l2 = [timeOf(i.t), i.missed ? missedText(i) : i.mp4 || i.nest ? dur(i.len) : "no video"];
-        if (multi) l2.unshift(this._camName(i.s));
-        h += `<div class="row${i.base === this._sel ? " sel" : ""}${i.missed ? " missed" : ""}" data-b="${esc(i.base)}" role="button" tabindex="0">` +
-          `<div class="th"><img alt="" decoding="async" data-day="${i.day}" data-f="${esc(i.webp || i.jpg || "")}"></div>` +
-          `<div class="tx"><div class="t1">${esc([title(i), this._zoneLabel(i)].filter(Boolean).join(" · "))}</div>` +
-          `<div class="t2">${esc(l2.join(" · "))}</div></div></div>`;
-      }
+      for (const i of rows) h += row(i);
     });
-    if (!vis.length && !this._moreDays())
+    if (!S && !vis.length && !this._moreDays())
       h += `<div class="row none"><div class="th ico"><ha-icon icon="mdi:cancel"></ha-icon></div><div class="tx"><div class="t1">` +
         `${this._kind || this._zone ? "No events match the filter" : `Nothing from the ${esc(this._camName(this._cam || "").toLowerCase())} camera in the last ${esc(String(this.c.keep_days))} days`}</div></div></div>`;
-    if (!this._moreDays())
+    if (!S && !this._moreDays())
       h += `<div class="foot">${esc([this.c.scope && this.c.scope.replace(/^./, (c) => c.toUpperCase()), `kept ${this.c.keep_days} days`].filter(Boolean).join(" · "))}</div>`;
     this._setList(h);
     this.$list.scrollTop = keep;

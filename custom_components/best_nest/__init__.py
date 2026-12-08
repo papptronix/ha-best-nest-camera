@@ -28,6 +28,7 @@ from .const import (CARD, CONF_AI_TASK, CONF_REC_ALWAYS, CONF_REC_NEVER, CONF_RU
                     DEFAULT_TITLE, DOMAIN, PANEL_URL, ROOT, URL_BASE)
 from .alerts import async_setup_alerts, async_setup_picture, async_setup_tools
 from .rules import Security, async_setup_rule_services, validate
+from .search import ws_search
 from .timeline import Timeline
 from .watches import Watches
 
@@ -48,6 +49,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         add_extra_js_url(hass, f"{URL_BASE}/best-nest-map-card.js?v={(await async_get_integration(hass, DOMAIN)).version}")
         websocket_api.async_register_command(hass, ws_config)
         websocket_api.async_register_command(hass, ws_seen)
+        websocket_api.async_register_command(hass, ws_search)
         data["frontend"] = True
     files = await hass.async_add_executor_job(_read, _folder(hass))
     data["cameras"], data["devices"] = files["cameras"], files["devices"]
@@ -175,6 +177,7 @@ async def ws_config(hass: HomeAssistant, connection: websocket_api.ActiveConnect
         "root": ROOT, "sensor": sensor or "sensor.bestnest_last_event", "keep_days": settings.get("keep_days", 14),
         "cameras": cameras, "zones": zones, "scope": scope,
         "url_path": PANEL_URL, "entities": entities, "events": events, "tabs": tabs,
+        "ai": bool(entry and entry.options.get(CONF_AI_TASK)),   # the AI search button
     })
 
 
