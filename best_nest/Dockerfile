@@ -1,9 +1,9 @@
 # Best Nest Camera: go2rtc (official source + the patches in patches/) and the event recorder.
 ARG BUILD_FROM=ghcr.io/home-assistant/aarch64-base:3.20
 
-FROM golang:1.24-alpine AS go2rtc
-# The go2rtc commit the patches apply to (upstream master, 2026-07-13).
-ARG GO2RTC_COMMIT=c245815e75e2a5fd60b4290f12bfc04e55a984d3
+FROM golang:1.26-alpine AS go2rtc
+# The go2rtc commit the patches apply to (release v1.10.0, 2026-11-29).
+ARG GO2RTC_COMMIT=e220416fd477324be6d4e85491b1b2903a8bf4ee
 RUN apk add --no-cache git
 WORKDIR /src
 RUN git init -q . && git remote add origin https://github.com/AlexxIT/go2rtc.git \

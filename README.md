@@ -327,12 +327,11 @@ away or asleep.
 
 ## The patched go2rtc
 
-[go2rtc](https://github.com/AlexxIT/go2rtc) by AlexxIT, built from its official source with the fixes in
+[go2rtc](https://github.com/AlexxIT/go2rtc) 1.10.0 by AlexxIT, built from its official source with the fixes in
 [`best_nest/patches`](best_nest/patches) for Nest cameras:
 
-- Nest streams that bound to an empty duplicate receiver (go2rtc #2386; fix by Roman Kamyk, PR #2480)
 - The MP4 start built from the video itself (Safari playback errors)
-- Keyframe requests when a viewer joins or a packet is lost (a picture sooner)
+- Keyframe requests from Nest when the video starts, a packet is lost, or a viewer asks (a picture sooner)
 - Sessions that are kept extended, and redialled when Google drops them
 - Timeouts and retries for Google's API, and a guard against a crash when a viewer leaves
 
@@ -344,7 +343,7 @@ captions, the event's thumbnail) is sent to that provider.
 
 ## Credits
 
-[go2rtc](https://github.com/AlexxIT/go2rtc) by Alexey Khit (MIT). Nest duplicate-receiver fix by Roman Kamyk.
+[go2rtc](https://github.com/AlexxIT/go2rtc) by Alexey Khit (MIT). Nest duplicate-receiver fix (now in go2rtc) by Roman Kamyk.
 
 ## Licence
 

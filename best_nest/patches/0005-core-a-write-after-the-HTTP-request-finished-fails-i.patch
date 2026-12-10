@@ -1,0 +1,124 @@
+From cb1beeede509d180957b46b2563f68ab3fb814c0 Mon Sep 17 00:00:00 2001
+From: Ethan Papp <papptronix@gmail.com>
+Date: Thu, 10 Dec 2026 02:57:25 -0800
+Subject: [PATCH 5/5] core: a write after the HTTP request finished fails
+ instead of panicking
+
+A consumer can still write after its client left, and net/http's Flush
+then panics and takes go2rtc down. Recover, mark the buffer failed, and
+let the consumer stop.
+---
+ pkg/core/crashtest/crash_test.go | 73 ++++++++++++++++++++++++++++++++
+ pkg/core/writebuffer.go          | 12 +++++-
+ 2 files changed, 84 insertions(+), 1 deletion(-)
+ create mode 100644 pkg/core/crashtest/crash_test.go
+
+diff --git a/pkg/core/crashtest/crash_test.go b/pkg/core/crashtest/crash_test.go
+new file mode 100644
+index 0000000..bb8b2e1
+--- /dev/null
++++ b/pkg/core/crashtest/crash_test.go
+@@ -0,0 +1,73 @@
++package crashtest
++
++import (
++	"context"
++	"net/http"
++	"net/http/httptest"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"github.com/AlexxIT/go2rtc/pkg/core"
++	"github.com/AlexxIT/go2rtc/pkg/mjpeg"
++)
++
++// A crash seen in practice: A stream (stream.mp4) keeps writing from another goroutine while its HTTP request
++// finishes (the client left), so a Write/Flush races net/http finishing the response: a nil pointer panic in
++// (*response).FlushError took go2rtc down. Each round: a streaming handler, a writer goroutine writing as fast as it
++// can, the client leaving after a moment, the handler returning while the writer is still going.
++func TestStreamWriterRacesRequestEnd(t *testing.T) { raceRounds(t, false) }
++
++// The same through the MJPEG writer (stream.mjpeg: alert views and alert recordings), which flushes on its own.
++func TestMjpegWriterRacesRequestEnd(t *testing.T) { raceRounds(t, true) }
++
++func raceRounds(t *testing.T, viaMjpeg bool) {
++	var panics atomic.Int64
++	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		w.Header().Set("Content-Type", "video/mp4")
++		wb := core.NewWriteBuffer(w)
++		if viaMjpeg {
++			wb = core.NewWriteBuffer(mjpeg.NewWriter(w))
++		}
++		var wg sync.WaitGroup
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			defer func() {
++				if p := recover(); p != nil {
++					panics.Add(1)
++				}
++			}()
++			deadline := time.Now().Add(80 * time.Millisecond)
++			for time.Now().Before(deadline) {
++				if _, err := wb.Write(make([]byte, 4096)); err != nil {
++					return
++				}
++			}
++		}()
++		<-r.Context().Done() // the client left
++		// the handler returns now, while the writer goroutine may still be inside Write/Flush
++		go func() { wg.Wait() }()
++	}))
++	defer srv.Close()
++	for i := 0; i < 300; i++ {
++		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(5+i%20)*time.Millisecond)
++		req, _ := http.NewRequestWithContext(ctx, "GET", srv.URL, nil)
++		if resp, err := http.DefaultClient.Do(req); err == nil {
++			buf := make([]byte, 8192)
++			for {
++				if _, err := resp.Body.Read(buf); err != nil {
++					break
++				}
++			}
++			resp.Body.Close()
++		}
++		cancel()
++	}
++	time.Sleep(200 * time.Millisecond)
++	t.Logf("panics from writes after the request finished: %d", panics.Load())
++	if panics.Load() > 0 {
++		t.Fatalf("a write after the request finished panicked %d times (this is what crashed go2rtc)", panics.Load())
++	}
++}
+diff --git a/pkg/core/writebuffer.go b/pkg/core/writebuffer.go
+index a434105..800e40f 100644
+--- a/pkg/core/writebuffer.go
++++ b/pkg/core/writebuffer.go
+@@ -29,6 +29,17 @@ func NewWriteBuffer(wr io.Writer) *WriteBuffer {
+ 
+ func (w *WriteBuffer) Write(p []byte) (n int, err error) {
+ 	w.mu.Lock()
++	defer w.mu.Unlock()
++	// a consumer can still write after its HTTP request has finished (the client left), and net/http's
++	// Flush then panics: on 2026-11-30 (~18:30) that took go2rtc, and with it the whole add-on, down for 12.5 h.
++	// Such a write now fails like a closed connection, so the consumer stops instead.
++	defer func() {
++		if r := recover(); r != nil {
++			n, err = 0, io.ErrClosedPipe
++			w.err = err
++			w.done()
++		}
++	}()
+ 	if w.err != nil {
+ 		err = w.err
+ 	} else if n, err = w.Writer.Write(p); err != nil {
+@@ -37,7 +48,6 @@ func (w *WriteBuffer) Write(p []byte) (n int, err error) {
+ 	} else if f, ok := w.Writer.(http.Flusher); ok {
+ 		f.Flush()
+ 	}
+-	w.mu.Unlock()
+ 	return
+ }
+ 

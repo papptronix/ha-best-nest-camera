@@ -1,0 +1,160 @@
+From 26879df1b9c53d17d1eaed23be3704bda727b212 Mon Sep 17 00:00:00 2001
+From: Ethan Papp <papptronix@gmail.com>
+Date: Thu, 10 Dec 2026 02:57:23 -0800
+Subject: [PATCH 3/5] webrtc: Nest keyframes on start, packet loss and viewers'
+ requests; streams: ask again a second after a consumer joins
+
+go2rtc 1.10.0 passes viewers' PLI/FIR and new consumers' keyframe requests
+to the source (core.Node.RequestKeyframe), but only RTSP sources answer
+them. Nest WebRTC sources now register a handler too: a PLI to Google,
+at most twice a second. Nest sends a keyframe only every ~7.5 s unless
+asked, and does answer a PLI, so it is also asked when the video starts
+and whenever the RTP sequence numbers show lost packets (logged once a
+minute with the device label, never the URL, which holds secrets).
+A new consumer is asked for again after a second, if it is still there:
+ffmpeg, MP4 and browsers start reading late; a frame.jpeg grab has left.
+---
+ internal/streams/add_consumer.go | 24 +++++++++++++
+ pkg/webrtc/conn.go               | 58 ++++++++++++++++++++++++++++++++
+ 2 files changed, 82 insertions(+)
+
+diff --git a/internal/streams/add_consumer.go b/internal/streams/add_consumer.go
+index 82106b4..df0f42e 100644
+--- a/internal/streams/add_consumer.go
++++ b/internal/streams/add_consumer.go
+@@ -4,6 +4,7 @@ import (
+ 	"errors"
+ 	"slices"
+ 	"strings"
++	"time"
+ 
+ 	"github.com/AlexxIT/go2rtc/pkg/core"
+ )
+@@ -86,6 +87,17 @@ func (s *Stream) addConsumer(cons core.Consumer, consMedias []*core.Media, isNew
+ 					if consMedia.Kind == core.KindVideo && prod.started() {
+ 						track.RequestKeyframe()
+ 					}
++					// Nest sends a keyframe every ~7.5 s unless asked: ask once more after a second, when the consumer
++					// (ffmpeg, mp4, a browser) has started reading. Only if it is still here: a frame.jpeg grab has its
++					// keyframe and has left by then, and an extra keyframe costs every viewer a short pause by day.
++					if consMedia.Kind == core.KindVideo {
++						go func(t *core.Receiver, c core.Consumer) {
++							time.Sleep(time.Second)
++							if s.hasConsumer(c) {
++								t.RequestKeyframe()
++							}
++						}(track, cons)
++					}
+ 
+ 				case core.DirectionSendonly:
+ 					log.Trace().Msgf("[streams] match cons=%d => prod=%d", consN, prodN)
+@@ -185,3 +197,15 @@ func appendString(s, elem string) string {
+ 	}
+ 	return s + ", " + elem
+ }
++
++// hasConsumer reports whether c is still one of the stream's consumers (it may have left, or not been added yet).
++func (s *Stream) hasConsumer(c core.Consumer) bool {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	for _, x := range s.consumers {
++		if x == c {
++			return true
++		}
++	}
++	return false
++}
+diff --git a/pkg/webrtc/conn.go b/pkg/webrtc/conn.go
+index 1944c61..1d58488 100644
+--- a/pkg/webrtc/conn.go
++++ b/pkg/webrtc/conn.go
+@@ -3,6 +3,7 @@ package webrtc
+ import (
+ 	"encoding/json"
+ 	"fmt"
++	"log"
+ 	"strings"
+ 	"sync"
+ 	"time"
+@@ -26,6 +27,9 @@ type Conn struct {
+ 	rtcpOnce sync.Once
+ 
+ 	receiverMu sync.Mutex
++
++	// Label tells sources apart in the log (Nest: the end of the device id). Never the URL: a Nest URL holds secrets.
++	Label string
+ }
+ 
+ func NewConn(pc *webrtc.PeerConnection) *Conn {
+@@ -102,10 +106,46 @@ func NewConn(pc *webrtc.PeerConnection) *Conn {
+ 			}()
+ 		}
+ 
++		// Nest sends a keyframe only every ~7.5 s unless asked, so a new viewer waits for one, and a picture that breaks
++		// (a packet lost on the way from Google, or a viewer's decoder giving up) stays frozen until the next. Nest
++		// does answer a PLI with a keyframe (measured 2026-10-28: ~60 a minute when asked every second), so ask as
++		// soon as the video starts, whenever the sequence numbers show a gap, and whenever a viewer's browser asks
++		// (their PLI/FIR, through core.Node.RequestKeyframe). At most twice a second.
++		var keyframe func()
++		if c.Mode == core.ModeActiveProducer && c.FormatName == "nest/webrtc" && remote.Kind() == webrtc.RTPCodecTypeVideo {
++			pkts := []rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: uint32(remote.SSRC())}}
++			var mu sync.Mutex
++			var last time.Time
++			keyframe = func() {
++				mu.Lock()
++				now := time.Now()
++				due := now.Sub(last) >= 500*time.Millisecond
++				if due {
++					last = now
++				}
++				mu.Unlock()
++				if due {
++					_ = pc.WriteRTCP(pkts)
++				}
++			}
++			track.OnKeyframe(keyframe) // viewers' PLI/FIR and new consumers (core.Node.RequestKeyframe)
++			keyframe()
++		}
++		var seq uint16
++		var seqOK bool
++		var lost, lostReported int
++		lostSince := time.Now()
++
++		sessionStart := time.Now()
+ 		for {
+ 			b := make([]byte, ReceiveMTU)
+ 			n, _, err := remote.Read(b)
+ 			if err != nil {
++				// Loss in a session shorter than the 1-minute report window was never logged.
++				if keyframe != nil && lost != lostReported {
++					log.Printf("[nest] %s ssrc %d: %d video packets lost upstream in %.0fs (session ended after %.0fs)",
++						c.Label, remote.SSRC(), lost-lostReported, time.Since(lostSince).Seconds(), time.Since(sessionStart).Seconds())
++				}
+ 				return
+ 			}
+ 
+@@ -116,6 +156,24 @@ func NewConn(pc *webrtc.PeerConnection) *Conn {
+ 				return
+ 			}
+ 
++			if keyframe != nil {
++				// uint16 differences wrap: 1 is the next packet, 2..0x7fff a jump forward (packets lost), the
++				// rest a late or repeated packet, which doesn't move seq back.
++				if d := packet.SequenceNumber - seq; !seqOK || d < 0x8000 {
++					if seqOK && d > 1 {
++						lost += int(d - 1)
++						keyframe()
++					}
++					seq, seqOK = packet.SequenceNumber, true
++				}
++				if lost != lostReported && time.Since(lostSince) > time.Minute {
++					// the SSRC, never c.URL: the Nest source URL carries the OAuth client secret and refresh token
++					log.Printf("[nest] %s ssrc %d: %d video packets lost upstream in %.0fs, keyframe requested",
++						c.Label, remote.SSRC(), lost-lostReported, time.Since(lostSince).Seconds())
++					lostReported, lostSince = lost, time.Now()
++				}
++			}
++
+ 			if len(packet.Payload) == 0 {
+ 				continue
+ 			}

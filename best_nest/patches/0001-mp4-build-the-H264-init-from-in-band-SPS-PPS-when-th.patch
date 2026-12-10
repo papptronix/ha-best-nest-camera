@@ -1,7 +1,7 @@
-From ac531f5cbec27b77110e9d609308f4aa22c48005 Mon Sep 17 00:00:00 2001
-From: EP <papptronix@gmail.com>
-Date: Sun, 18 Oct 2026 22:29:41 -0700
-Subject: [PATCH 2/6] mp4: build the H264 init from in-band SPS/PPS when the
+From 7eab42e472cb0a4ae43cc759e22e721b007695df Mon Sep 17 00:00:00 2001
+From: Ethan Papp <papptronix@gmail.com>
+Date: Thu, 10 Dec 2026 02:57:21 -0800
+Subject: [PATCH 1/5] mp4: build the H264 init from in-band SPS/PPS when the
  SDP has none
 
 Nest WebRTC answers carry no sprop-parameter-sets, so MSE/MP4 consumers got an
@@ -12,8 +12,6 @@ use its SPS/PPS for the MIME type and init segment; MSE consumers get a new
 init segment when the SPS/PPS change mid-stream. A keyframe can carry stale
 parameter sets ahead of the ones it uses, so the last SPS/PPS win and the stale
 ones are dropped from the sample.
-
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  internal/mp4/ws.go  |  11 ++--
  pkg/mp4/consumer.go | 125 +++++++++++++++++++++++++++++++++++++++++++-
@@ -229,6 +227,3 @@ index 3484986..cc00c1b 100644
  	if err != nil {
  		return 0, err
  	}
--- 
-2.50.1 (Apple Git-155)
-

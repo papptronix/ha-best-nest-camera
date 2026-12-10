@@ -1,7 +1,7 @@
-From b84d9801787edc30bbd5c81a76e349d9578acfb7 Mon Sep 17 00:00:00 2001
-From: EP <papptronix@gmail.com>
-Date: Tue, 20 Oct 2026 19:10:06 -0700
-Subject: [PATCH 3/6] h264: drop a truncated first access unit; keyframe
+From 2b87c9b2dae5855ba413d57cb685f35bdb9ae7ec Mon Sep 17 00:00:00 2001
+From: Ethan Papp <papptronix@gmail.com>
+Date: Thu, 10 Dec 2026 02:57:21 -0800
+Subject: [PATCH 2/5] h264: drop a truncated first access unit; keyframe
  consumers wait for SPS/PPS
 
 A consumer that joins a running stream can get the middle of a keyframe first:
@@ -10,8 +10,6 @@ handed on and decodes grey or streaky (frame.jpeg snapshots, first MSE/MP4
 frame). RTPDepayClean drops the first access unit when the first RTP packet
 isn't a NAL start, and the JPEG/MP4 consumers only start on a keyframe that
 carries its own SPS/PPS when the SDP has none (Nest).
-
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  pkg/h264/rtp.go       | 50 +++++++++++++++++++++++++++++++++++++++++++
  pkg/magic/keyframe.go |  7 +++++-
@@ -19,10 +17,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 60 insertions(+), 3 deletions(-)
 
 diff --git a/pkg/h264/rtp.go b/pkg/h264/rtp.go
-index bb5fe47..411456e 100644
+index 4066c66..7bcc10f 100644
 --- a/pkg/h264/rtp.go
 +++ b/pkg/h264/rtp.go
-@@ -135,3 +135,53 @@ func RTPPay(mtu uint16, handler core.HandlerFunc) core.HandlerFunc {
+@@ -172,3 +172,53 @@ func RTPPay(mtu uint16, handler core.HandlerFunc) core.HandlerFunc {
  		}
  	}
  }
@@ -132,6 +130,3 @@ index cc00c1b..1e79151 100644
  		} else {
  			handler.Handler = h264.RepairAVCC(track.Codec, handler.Handler)
  		}
--- 
-2.50.1 (Apple Git-155)
-

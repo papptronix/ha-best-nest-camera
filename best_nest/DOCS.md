@@ -24,5 +24,5 @@ Assistant, with a moving thumbnail that follows what moved. Not affiliated with 
 
 ## The patched go2rtc
 
-go2rtc by AlexxIT (MIT), with fixes for Nest cameras in `patches/`: reconnecting dropped Nest sessions, keyframe
+go2rtc 1.10.0 by AlexxIT (MIT), with fixes for Nest cameras in `patches/`: reconnecting dropped Nest sessions, keyframe
 requests so viewers get a picture quickly, Safari playback, timeouts and retries for Google's API, and a crash guard.

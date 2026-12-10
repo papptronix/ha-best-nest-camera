@@ -1,0 +1,796 @@
+From 8b8039c7a0f1fea5ac4e2764acc1a3fb60f8e2c3 Mon Sep 17 00:00:00 2001
+From: Ethan Papp <papptronix@gmail.com>
+Date: Thu, 10 Dec 2026 02:57:24 -0800
+Subject: [PATCH 4/5] nest: per-stream sessions that keep extending,
+ reliability, and Google's camera command limit
+
+- The login is shared but each stream gets its own session and extend
+  timer; the stream is extended a minute before each expiry for as long as
+  it runs (retried every 10 s), and the login refreshed before it lapses.
+- Short timeouts and one quick retry for the SDP exchange instead of 30/60 s
+  sleeps; a session Nest ends (extend 400) is closed so viewers reconnect.
+- Google allows about 10 camera commands a minute per project: stream starts
+  take turns (wait up to a limit), extensions always go first.
+---
+ pkg/nest/api.go        | 321 ++++++++++++++++++++++++++++++++++-------
+ pkg/nest/client.go     | 152 ++++++++++---------
+ pkg/nest/limit_test.go | 100 +++++++++++++
+ 3 files changed, 449 insertions(+), 124 deletions(-)
+ create mode 100644 pkg/nest/limit_test.go
+
+diff --git a/pkg/nest/api.go b/pkg/nest/api.go
+index 3adc9cd..96e48d3 100644
+--- a/pkg/nest/api.go
++++ b/pkg/nest/api.go
+@@ -4,6 +4,8 @@ import (
+ 	"bytes"
+ 	"encoding/json"
+ 	"errors"
++	"fmt"
++	"log"
+ 	"net/http"
+ 	"net/url"
+ 	"strings"
+@@ -26,7 +28,135 @@ type API struct {
+ 	StreamToken          string
+ 	StreamExtensionToken string
+ 
++	key         string // cache key (client id:secret:refresh token), to refresh Token
++	extendMu    sync.Mutex
+ 	extendTimer *time.Timer
++	// OnSessionGone is called (in its own goroutine) when Nest says the stream's session is invalid (extend 400/403/404),
++	// so the client can close the connection and go2rtc dials a new one.
++	OnSessionGone func()
++}
++
++// Timeouts: upstream used 5000 s (83 min) for every Google call, and a hung call kept a camera
++// from loading for as long, holding the stream's dial lock. Upstream later moved to 5 s (8eee2d4); starting a stream
++// gets 10 s.
++var (
++	httpAPI = &http.Client{Timeout: 5 * time.Second}
++	httpSDP = &http.Client{Timeout: 10 * time.Second}
++)
++
++// StatusError is a non-200 answer from Google (the message stays "nest: wrong status: ..." as before).
++type StatusError struct {
++	Code       int
++	Status     string
++	RetryAfter time.Duration
++}
++
++func (e *StatusError) Error() string { return "nest: wrong status: " + e.Status }
++
++func statusError(res *http.Response) *StatusError {
++	e := &StatusError{Code: res.StatusCode, Status: res.Status}
++	if v := res.Header.Get("Retry-After"); v != "" {
++		if d, err := time.ParseDuration(v + "s"); err == nil {
++			e.RetryAfter = d
++		}
++	}
++	return e
++}
++
++// shortID is the end of a device id: enough to tell cameras apart in the log, without the full id.
++func shortID(id string) string {
++	if len(id) > 6 {
++		return "…" + id[len(id)-6:]
++	}
++	return id
++}
++
++// Google allows 10 camera commands a minute for the whole home (devices.executeCommand: 10 QPM per project and user,
++// all cameras together), and Home Assistant's own Google Nest integration spends from the same 10. Opening a page of
++// five cameras and then another of five used them all: Google answered 429 to every start, and the cameras stayed on
++// their snapshots (owner 2026-12-07). So every command takes a turn here: at most cmdBudget a minute, a stream start
++// waits for its turn (up to startWait) instead of failing, and after a 429 nothing goes to Google until its minute is
++// over (Google throttles "until the end of the minute that began with the first command").
++const (
++	cmdWindow = time.Minute
++	cmdBudget = 8 // of Google's 10: two left for Home Assistant's own Nest integration
++	// The longest a stream start waits for its turn: more than a minute, so a start never fails only because the last
++	// minute's 8 turns are taken (the next one is at most a minute away). 45 s did (2026-12-07: two cameras gave up at
++	// once with "next turn in 57s", and their cards sat on the snapshot for minutes of retries).
++	startWait = cmdWindow + 10*time.Second
++)
++
++var (
++	cmdMu    sync.Mutex
++	cmdTimes []time.Time // our commands in the last minute, oldest first
++	cmdPause time.Time   // after a 429: no command before then
++)
++
++// ErrRateLimited: no turn before the deadline.
++var ErrRateLimited = errors.New("nest: rate limited")
++
++// takeTurn waits until a command may go to Google, or fails if that's after deadline. urgent (keeping a playing stream
++// alive) goes at once and only counts: a camera that plays isn't dropped for one that hasn't started.
++func takeTurn(deadline time.Time, urgent bool) error {
++	_, err := takeTurnFor(deadline, urgent, "")
++	return err
++}
++
++// takeTurnFor is takeTurn that also says how many of the minute's turns are used (with this one), and logs a wait once
++// for device who.
++func takeTurnFor(deadline time.Time, urgent bool, who string) (int, error) {
++	logged := false
++	for {
++		cmdMu.Lock()
++		now := time.Now()
++		i := 0
++		for i < len(cmdTimes) && now.Sub(cmdTimes[i]) >= cmdWindow {
++			i++
++		}
++		cmdTimes = cmdTimes[i:]
++		var wait time.Duration
++		switch {
++		case urgent:
++		case now.Before(cmdPause):
++			wait = cmdPause.Sub(now)
++		case len(cmdTimes) >= cmdBudget:
++			wait = cmdTimes[0].Add(cmdWindow).Sub(now)
++		}
++		if wait <= 0 {
++			cmdTimes = append(cmdTimes, now)
++			n := len(cmdTimes)
++			cmdMu.Unlock()
++			return n, nil
++		}
++		cmdMu.Unlock()
++		if now.Add(wait).After(deadline) {
++			return 0, fmt.Errorf("%w (next turn in %s)", ErrRateLimited, wait.Round(time.Second))
++		}
++		if who != "" && !logged {
++			logged = true
++			log.Printf("[nest] Google's camera command limit: device %s waits %s for its turn", who, wait.Round(time.Second))
++		}
++		time.Sleep(wait + 50*time.Millisecond)
++	}
++}
++
++// rateLimited: Google said 429. Nothing more until the end of Google's minute: it began with the first command of the
++// last minute (ours, or Home Assistant's if we sent none: then a whole minute).
++func rateLimited() time.Duration {
++	cmdMu.Lock()
++	defer cmdMu.Unlock()
++	now := time.Now()
++	until := now.Add(cmdWindow)
++	if len(cmdTimes) > 0 && now.Sub(cmdTimes[0]) < cmdWindow {
++		until = cmdTimes[0].Add(cmdWindow + time.Second)
++	}
++	if until.Sub(now) < 5*time.Second {
++		until = now.Add(5 * time.Second)
++	}
++	if until.After(cmdPause) {
++		cmdPause = until
++	}
++	return time.Until(cmdPause).Round(time.Second)
+ }
+ 
+ type Auth struct {
+@@ -60,7 +190,7 @@ func NewAPI(clientID, clientSecret, refreshToken string) (*API, error) {
+ 		"refresh_token": []string{refreshToken},
+ 	}
+ 
+-	client := &http.Client{Timeout: 5 * time.Second}
++	client := httpAPI
+ 	res, err := client.PostForm("https://www.googleapis.com/oauth2/v4/token", data)
+ 	if err != nil {
+ 		return nil, err
+@@ -85,6 +215,7 @@ func NewAPI(clientID, clientSecret, refreshToken string) (*API, error) {
+ 	api := &API{
+ 		Token:     resv.AccessToken,
+ 		ExpiresAt: now.Add(resv.ExpiresIn * time.Second),
++		key:       key,
+ 	}
+ 
+ 	cache[key] = api
+@@ -92,6 +223,14 @@ func NewAPI(clientID, clientSecret, refreshToken string) (*API, error) {
+ 	return api, nil
+ }
+ 
++// NewStream returns a copy of the (cached, shared) login for one stream. The stream fields (device, session,
++// expiry) and the extend timer must be per stream: with one shared API, each camera's GenerateWebRtcStream
++// overwrote the last one's session, only one timer ever ran (and any camera stopping cancelled it), so every
++// other camera's stream expired after 5 minutes and froze.
++func (a *API) NewStream() *API {
++	return &API{Token: a.Token, ExpiresAt: a.ExpiresAt, key: a.key}
++}
++
+ func (a *API) GetDevices(projectID string) ([]DeviceInfo, error) {
+ 	uri := "https://smartdevicemanagement.googleapis.com/v1/enterprises/" + projectID + "/devices"
+ 	req, err := http.NewRequest("GET", uri, nil)
+@@ -101,7 +240,7 @@ func (a *API) GetDevices(projectID string) ([]DeviceInfo, error) {
+ 
+ 	req.Header.Set("Authorization", "Bearer "+a.Token)
+ 
+-	client := &http.Client{Timeout: 5 * time.Second}
++	client := httpAPI
+ 	res, err := client.Do(req)
+ 	if err != nil {
+ 		return nil, err
+@@ -167,10 +306,19 @@ func (a *API) ExchangeSDP(projectID, deviceID, offer string) (string, error) {
+ 	uri := "https://smartdevicemanagement.googleapis.com/v1/enterprises/" +
+ 		projectID + "/devices/" + deviceID + ":executeCommand"
+ 
+-	maxRetries := 3
+-	retryDelay := time.Second * 30
+-
+-	for attempt := 0; attempt < maxRetries; attempt++ {
++	// Each try takes a turn (takeTurn), all within startWait. 401: new login, retry at once. 429: wait for Google's
++	// minute to end, then retry (up to 3 tries). 409/500/503: one retry after Retry-After (at most 10 s) or 4 s.
++	// Anything else (400, 403, 404) won't change. (Upstream retried with 30 s, then 60 s sleeps, and the client retried
++	// that 3 times: up to 6 minutes before a viewer saw an error.)
++	deadline := time.Now().Add(startWait)
++	for attempt := 1; ; attempt++ {
++		n, err := takeTurnFor(deadline, false, shortID(deviceID))
++		if err != nil {
++			log.Printf("[nest] stream start waits too long: %v (device %s)", err, shortID(deviceID))
++			return "", err
++		}
++		// every start, so a burst can be traced (Google allows 10 commands a minute for the whole home)
++		log.Printf("[nest] stream start (device %s, %d of %d this minute)", shortID(deviceID), n, cmdBudget)
+ 		req, err := http.NewRequest("POST", uri, bytes.NewReader(b))
+ 		if err != nil {
+ 			return "", err
+@@ -178,32 +326,47 @@ func (a *API) ExchangeSDP(projectID, deviceID, offer string) (string, error) {
+ 
+ 		req.Header.Set("Authorization", "Bearer "+a.Token)
+ 
+-		client := &http.Client{Timeout: 5 * time.Second}
+-		res, err := client.Do(req)
++		res, err := httpSDP.Do(req)
+ 		if err != nil {
++			log.Printf("[nest] stream start failed: %v (attempt %d, device %s)", errors.Unwrap(err), attempt, shortID(deviceID))
++			if attempt < 2 {
++				continue
++			}
+ 			return "", err
+ 		}
+ 
+-		// Handle 409 (Conflict), 429 (Too Many Requests), and 401 (Unauthorized)
+-		if res.StatusCode == 409 || res.StatusCode == 429 || res.StatusCode == 401 {
++		if res.StatusCode != 200 {
++			se := statusError(res)
+ 			res.Body.Close()
+-			if attempt < maxRetries-1 {
+-				// Get new token from Google
+-				if err := a.refreshToken(); err != nil {
+-					return "", err
++			log.Printf("[nest] stream start failed: %s (attempt %d, device %s)", se.Status, attempt, shortID(deviceID))
++			if se.Code == 429 {
++				wait := rateLimited()
++				if attempt < 3 {
++					log.Printf("[nest] Google's camera command limit: starts wait %s (device %s)", wait, shortID(deviceID))
++					continue
++				}
++			}
++			if attempt < 2 {
++				switch se.Code {
++				case 401:
++					if err := a.refreshToken(); err != nil {
++						return "", err
++					}
++					continue
++				case 409, 500, 503:
++					wait := 4 * time.Second
++					if se.RetryAfter > 0 {
++						wait = min(se.RetryAfter, 10*time.Second)
++					}
++					time.Sleep(wait)
++					continue
+ 				}
+-				time.Sleep(retryDelay)
+-				retryDelay *= 2 // exponential backoff
+-				continue
+ 			}
++			return "", se
+ 		}
+ 
+ 		defer res.Body.Close()
+ 
+-		if res.StatusCode != 200 {
+-			return "", errors.New("nest: wrong status: " + res.Status)
+-		}
+-
+ 		var resv struct {
+ 			Results struct {
+ 				Answer         string    `json:"answerSdp"`
+@@ -223,40 +386,26 @@ func (a *API) ExchangeSDP(projectID, deviceID, offer string) (string, error) {
+ 
+ 		return resv.Results.Answer, nil
+ 	}
+-
+-	return "", errors.New("nest: max retries exceeded")
+ }
+ 
+ func (a *API) refreshToken() error {
+-	// Get the cached API with matching token to get credentials
+-	var refreshKey string
+-	cacheMu.Lock()
+-	for key, api := range cache {
+-		if api.Token == a.Token {
+-			refreshKey = key
+-			break
+-		}
+-	}
+-	cacheMu.Unlock()
+-
+-	if refreshKey == "" {
++	parts := strings.SplitN(a.key, ":", 3)
++	if len(parts) != 3 {
+ 		return errors.New("nest: unable to find cached credentials")
+ 	}
+ 
+-	// Parse credentials from cache key
+-	parts := strings.Split(refreshKey, ":")
+-	if len(parts) != 3 {
+-		return errors.New("nest: invalid cache key format")
++	// Drop the cached login so NewAPI really fetches a new token (it returns the cached one until it expires).
++	cacheMu.Lock()
++	if api := cache[a.key]; api != nil && api.Token == a.Token {
++		delete(cache, a.key)
+ 	}
+-	clientID, clientSecret, refreshToken := parts[0], parts[1], parts[2]
++	cacheMu.Unlock()
+ 
+-	// Get new API instance which will refresh the token
+-	newAPI, err := NewAPI(clientID, clientSecret, refreshToken)
++	newAPI, err := NewAPI(parts[0], parts[1], parts[2])
+ 	if err != nil {
+ 		return err
+ 	}
+ 
+-	// Update current API with new token
+ 	a.Token = newAPI.Token
+ 	a.ExpiresAt = newAPI.ExpiresAt
+ 	return nil
+@@ -286,6 +435,13 @@ func (a *API) ExtendStream() error {
+ 		return err
+ 	}
+ 
++	// A stream outlives the 1-hour login: refresh it before it lapses.
++	if time.Until(a.ExpiresAt) < 2*time.Minute {
++		if err := a.refreshToken(); err != nil {
++			return err
++		}
++	}
++
+ 	uri := "https://smartdevicemanagement.googleapis.com/v1/enterprises/" +
+ 		a.StreamProjectID + "/devices/" + a.StreamDeviceID + ":executeCommand"
+ 	req, err := http.NewRequest("POST", uri, bytes.NewReader(b))
+@@ -295,7 +451,8 @@ func (a *API) ExtendStream() error {
+ 
+ 	req.Header.Set("Authorization", "Bearer "+a.Token)
+ 
+-	client := &http.Client{Timeout: 5 * time.Second}
++	_ = takeTurn(time.Now(), true) // counts; never waits (the stream is playing)
++	client := httpAPI
+ 	res, err := client.Do(req)
+ 	if err != nil {
+ 		return err
+@@ -303,7 +460,10 @@ func (a *API) ExtendStream() error {
+ 	defer res.Body.Close()
+ 
+ 	if res.StatusCode != 200 {
+-		return errors.New("nest: wrong status: " + res.Status)
++		if res.StatusCode == 429 {
++			rateLimited()
++		}
++		return statusError(res)
+ 	}
+ 
+ 	var resv struct {
+@@ -348,7 +508,10 @@ func (a *API) GenerateRtspStream(projectID, deviceID string) (string, error) {
+ 
+ 	req.Header.Set("Authorization", "Bearer "+a.Token)
+ 
+-	client := &http.Client{Timeout: 5 * time.Second}
++	if err := takeTurn(time.Now().Add(startWait), false); err != nil {
++		return "", err
++	}
++	client := httpAPI
+ 	res, err := client.Do(req)
+ 	if err != nil {
+ 		return "", err
+@@ -412,7 +575,7 @@ func (a *API) StopRTSPStream() error {
+ 
+ 	req.Header.Set("Authorization", "Bearer "+a.Token)
+ 
+-	client := &http.Client{Timeout: 5 * time.Second}
++	client := httpAPI
+ 	res, err := client.Do(req)
+ 	if err != nil {
+ 		return err
+@@ -464,21 +627,75 @@ type Device struct {
+ 	} `json:"parentRelations"`
+ }
+ 
++// StartExtendStreamTimer keeps the stream alive: Nest streams expire 5 minutes after they start (or after the last
++// extension), so it extends a minute before each expiry, for as long as the stream runs. A failed extension is
++// retried every 10 s while the stream hasn't expired. (Upstream extended once, so streams died at ~9 minutes.)
+ func (a *API) StartExtendStreamTimer() {
++	a.extendMu.Lock()
++	defer a.extendMu.Unlock()
++
+ 	if a.extendTimer != nil {
+ 		return
+ 	}
+ 
+-	a.extendTimer = time.NewTimer(time.Until(a.StreamExpiresAt) - time.Minute)
+-	go func() {
+-		<-a.extendTimer.C
+-		if err := a.ExtendStream(); err != nil {
++	a.scheduleExtend(time.Until(a.StreamExpiresAt) - time.Minute)
++}
++
++// scheduleExtend must be called with extendMu held.
++func (a *API) scheduleExtend(d time.Duration) {
++	if d < time.Second {
++		d = time.Second
++	}
++
++	var timer *time.Timer
++	timer = time.AfterFunc(d, func() {
++		err := a.ExtendStream()
++
++		a.extendMu.Lock()
++		defer a.extendMu.Unlock()
++
++		if a.extendTimer != timer {
++			return // stopped (or restarted) meanwhile
++		}
++
++		if err != nil {
++			log.Printf("[nest] extend stream failed: %v (device %s)", err, shortID(a.StreamDeviceID))
++			var se *StatusError
++			if errors.As(err, &se) {
++				switch se.Code {
++				case 400, 403, 404:
++					// The session is gone: retrying can't help (11-08: five 400s 11 s apart, then a 429). Redial.
++					a.extendTimer = nil
++					if a.OnSessionGone != nil {
++						go a.OnSessionGone()
++					}
++					return
++				case 429:
++					if time.Until(a.StreamExpiresAt) > 40*time.Second {
++						a.scheduleExtend(30 * time.Second)
++					} else {
++						a.extendTimer = nil
++					}
++					return
++				}
++			}
++			if time.Until(a.StreamExpiresAt) > 10*time.Second {
++				a.scheduleExtend(10 * time.Second)
++			} else {
++				a.extendTimer = nil
++			}
+ 			return
+ 		}
+-	}()
++
++		a.scheduleExtend(time.Until(a.StreamExpiresAt) - time.Minute)
++	})
++	a.extendTimer = timer
+ }
+ 
+ func (a *API) StopExtendStreamTimer() {
++	a.extendMu.Lock()
++	defer a.extendMu.Unlock()
++
+ 	if a.extendTimer != nil {
+ 		a.extendTimer.Stop()
+ 		a.extendTimer = nil
+diff --git a/pkg/nest/client.go b/pkg/nest/client.go
+index 52a332e..5bc8732 100644
+--- a/pkg/nest/client.go
++++ b/pkg/nest/client.go
+@@ -2,6 +2,7 @@ package nest
+ 
+ import (
+ 	"errors"
++	"log"
+ 	"net/url"
+ 	"strings"
+ 	"time"
+@@ -39,27 +40,18 @@ func Dial(rawURL string) (core.Producer, error) {
+ 		return nil, errors.New("nest: wrong query")
+ 	}
+ 
+-	maxRetries := 3
+-	retryDelay := time.Second * 30
+-
+-	var nestAPI *API
+-	var lastErr error
+-
+-	for attempt := 0; attempt < maxRetries; attempt++ {
+-		nestAPI, err = NewAPI(cliendID, cliendSecret, refreshToken)
+-		if err == nil {
+-			break
+-		}
+-		lastErr = err
+-		if attempt < maxRetries-1 {
+-			time.Sleep(retryDelay)
+-			retryDelay *= 2 // exponential backoff
++	// The login: one retry after 3 s (was 30 s then 60 s, inside the stream's dial lock).
++	nestAPI, err := NewAPI(cliendID, cliendSecret, refreshToken)
++	if err != nil {
++		log.Printf("[nest] login failed: %v, retrying", errors.Unwrap(err))
++		time.Sleep(3 * time.Second)
++		if nestAPI, err = NewAPI(cliendID, cliendSecret, refreshToken); err != nil {
++			return nil, err
+ 		}
+ 	}
+ 
+-	if nestAPI == nil {
+-		return nil, lastErr
+-	}
++	// The login is shared; the stream's session and extend timer are its own.
++	nestAPI = nestAPI.NewStream()
+ 
+ 	protocols := strings.Split(query.Get("protocols"), ",")
+ 	if len(protocols) > 0 && protocols[0] == "RTSP" {
+@@ -82,11 +74,33 @@ func (c *WebRTCClient) AddTrack(media *core.Media, codec *core.Codec, track *cor
+ 	return c.conn.AddTrack(media, codec, track)
+ }
+ 
++// noVideoTimeout: a Nest WebRTC session that has sent no video this long after it started is dead. The backyard
++// camera's (2026-11-08) connected and never sent a packet, and its viewers waited on it forever. Stopping it ends
++// Start, and go2rtc dials a new session for the viewers still waiting.
++const noVideoTimeout = 20 * time.Second
++
+ func (c *WebRTCClient) Start() error {
+ 	c.api.StartExtendStreamTimer()
++	watchdog := time.AfterFunc(noVideoTimeout, func() {
++		if !c.gotVideo() {
++			log.Printf("[nest] no video %s after the stream started: reconnecting", noVideoTimeout)
++			_ = c.Stop()
++			_ = c.conn.Close() // ends conn.Start even if the peer connection doesn't report closing
++		}
++	})
++	defer watchdog.Stop()
+ 	return c.conn.Start()
+ }
+ 
++func (c *WebRTCClient) gotVideo() bool {
++	for _, r := range c.conn.Receivers {
++		if r.Codec.IsVideo() && r.Packets > 0 {
++			return true
++		}
++	}
++	return false
++}
++
+ func (c *WebRTCClient) Stop() error {
+ 	c.api.StopExtendStreamTimer()
+ 	return c.conn.Stop()
+@@ -97,66 +111,61 @@ func (c *WebRTCClient) MarshalJSON() ([]byte, error) {
+ }
+ 
+ func rtcConn(nestAPI *API, rawURL, projectID, deviceID string) (*WebRTCClient, error) {
+-	maxRetries := 3
+-	retryDelay := time.Second * 30
+-	var lastErr error
+-
+-	for attempt := 0; attempt < maxRetries; attempt++ {
+-		rtcAPI, err := webrtc.NewAPI()
+-		if err != nil {
+-			return nil, err
+-		}
+-
+-		conf := pion.Configuration{}
+-		pc, err := rtcAPI.NewPeerConnection(conf)
+-		if err != nil {
+-			return nil, err
+-		}
++	// One offer: ExchangeSDP does its own (short) retry. This used to retry 3 times with 30 s and 60 s sleeps on top
++	// of ExchangeSDP's, and left each failed attempt's peer connection open.
++	rtcAPI, err := webrtc.NewAPI()
++	if err != nil {
++		return nil, err
++	}
+ 
+-		conn := webrtc.NewConn(pc)
+-		conn.FormatName = "nest/webrtc"
+-		conn.Mode = core.ModeActiveProducer
+-		conn.Protocol = "http"
+-		conn.URL = rawURL
+-
+-		// https://developers.google.com/nest/device-access/traits/device/camera-live-stream#generatewebrtcstream-request-fields
+-		medias := []*core.Media{
+-			{Kind: core.KindAudio, Direction: core.DirectionRecvonly},
+-			{Kind: core.KindVideo, Direction: core.DirectionRecvonly},
+-			{Kind: "app"}, // important for Nest
+-		}
++	conf := pion.Configuration{}
++	pc, err := rtcAPI.NewPeerConnection(conf)
++	if err != nil {
++		return nil, err
++	}
+ 
+-		// 3. Create offer with candidates
+-		offer, err := conn.CreateCompleteOffer(medias)
+-		if err != nil {
+-			_ = conn.Close()
+-			return nil, err
+-		}
++	conn := webrtc.NewConn(pc)
++	conn.FormatName = "nest/webrtc"
++	conn.Mode = core.ModeActiveProducer
++	conn.Protocol = "http"
++	conn.URL = rawURL
++	conn.Label = "device " + shortID(deviceID)
++
++	// https://developers.google.com/nest/device-access/traits/device/camera-live-stream#generatewebrtcstream-request-fields
++	medias := []*core.Media{
++		{Kind: core.KindAudio, Direction: core.DirectionRecvonly},
++		{Kind: core.KindVideo, Direction: core.DirectionRecvonly},
++		{Kind: "app"}, // important for Nest
++	}
+ 
+-		// 4. Exchange SDP via Hass
+-		answer, err := nestAPI.ExchangeSDP(projectID, deviceID, offer)
+-		if err != nil {
+-			// Close the failed connection before retrying to release ICE resources.
+-			_ = conn.Close()
+-			lastErr = err
+-			if attempt < maxRetries-1 {
+-				time.Sleep(retryDelay)
+-				retryDelay *= 2
+-				continue
+-			}
+-			return nil, err
+-		}
++	// 3. Create offer with candidates
++	offer, err := conn.CreateCompleteOffer(medias)
++	if err != nil {
++		_ = pc.Close()
++		return nil, err
++	}
+ 
+-		// 5. Set answer with remote medias
+-		if err = conn.SetAnswer(answer); err != nil {
+-			_ = conn.Close()
+-			return nil, err
+-		}
++	// 4. Exchange SDP via Hass
++	answer, err := nestAPI.ExchangeSDP(projectID, deviceID, offer)
++	if err != nil {
++		_ = pc.Close()
++		return nil, err
++	}
+ 
+-		return &WebRTCClient{conn: conn, api: nestAPI}, nil
++	// 5. Set answer with remote medias
++	if err = conn.SetAnswer(answer); err != nil {
++		_ = pc.Close()
++		return nil, err
+ 	}
+ 
+-	return nil, lastErr
++	c := &WebRTCClient{conn: conn, api: nestAPI}
++	// Nest says the session is gone (extend 400): close it, so go2rtc dials a new one for the viewers.
++	nestAPI.OnSessionGone = func() {
++		log.Printf("[nest] session ended by Nest (device %s): reconnecting", shortID(deviceID))
++		_ = c.Stop()
++		_ = c.conn.Close()
++	}
++	return c, nil
+ }
+ 
+ func rtspConn(nestAPI *API, rawURL, projectID, deviceID string) (*RTSPClient, error) {
+@@ -170,7 +179,6 @@ func rtspConn(nestAPI *API, rawURL, projectID, deviceID string) (*RTSPClient, er
+ 		return nil, err
+ 	}
+ 	if err := rtspClient.Describe(); err != nil {
+-		_ = rtspClient.Close()
+ 		return nil, err
+ 	}
+ 
+diff --git a/pkg/nest/limit_test.go b/pkg/nest/limit_test.go
+new file mode 100644
+index 0000000..0117432
+--- /dev/null
++++ b/pkg/nest/limit_test.go
+@@ -0,0 +1,100 @@
++package nest
++
++import (
++	"errors"
++	"testing"
++	"time"
++)
++
++func resetTurns() {
++	cmdMu.Lock()
++	cmdTimes, cmdPause = nil, time.Time{}
++	cmdMu.Unlock()
++}
++
++func TestTurnsBudget(t *testing.T) {
++	resetTurns()
++	for i := 0; i < cmdBudget; i++ {
++		if err := takeTurn(time.Now(), false); err != nil {
++			t.Fatalf("turn %d: %v", i+1, err)
++		}
++	}
++	if err := takeTurn(time.Now().Add(time.Second), false); !errors.Is(err, ErrRateLimited) {
++		t.Fatalf("over budget: want ErrRateLimited, got %v", err)
++	}
++}
++
++func TestTurnWaitsForTheOldestToAgeOut(t *testing.T) {
++	resetTurns()
++	old := time.Now().Add(-cmdWindow + 300*time.Millisecond)
++	cmdMu.Lock()
++	for i := 0; i < cmdBudget; i++ {
++		cmdTimes = append(cmdTimes, old)
++	}
++	cmdMu.Unlock()
++	start := time.Now()
++	if err := takeTurn(time.Now().Add(3*time.Second), false); err != nil {
++		t.Fatal(err)
++	}
++	if d := time.Since(start); d < 250*time.Millisecond || d > 2*time.Second {
++		t.Fatalf("waited %s, want about 0.3 s", d)
++	}
++}
++
++func TestUrgentNeverWaits(t *testing.T) {
++	resetTurns()
++	cmdMu.Lock()
++	cmdPause = time.Now().Add(time.Minute)
++	for i := 0; i < cmdBudget; i++ {
++		cmdTimes = append(cmdTimes, time.Now())
++	}
++	cmdMu.Unlock()
++	if err := takeTurn(time.Now(), true); err != nil {
++		t.Fatalf("urgent: %v", err)
++	}
++	cmdMu.Lock()
++	n := len(cmdTimes)
++	cmdMu.Unlock()
++	if n != cmdBudget+1 {
++		t.Fatalf("urgent not counted: %d", n)
++	}
++}
++
++func TestRateLimitedPausesUntilGooglesMinuteEnds(t *testing.T) {
++	resetTurns()
++	cmdMu.Lock()
++	cmdTimes = []time.Time{time.Now().Add(-40 * time.Second)}
++	cmdMu.Unlock()
++	w := rateLimited()
++	if w < 19*time.Second || w > 23*time.Second {
++		t.Fatalf("pause %s, want about 21 s (the first command's minute + 1 s)", w)
++	}
++	if err := takeTurn(time.Now().Add(5*time.Second), false); !errors.Is(err, ErrRateLimited) {
++		t.Fatalf("paused: want ErrRateLimited, got %v", err)
++	}
++	resetTurns()
++	if w := rateLimited(); w < 59*time.Second {
++		t.Fatalf("no commands of ours: pause %s, want a minute", w)
++	}
++	resetTurns()
++}
++
++// A start never gives up only because the minute's turns are taken: the next turn is at most a minute away.
++func TestStartWaitsOutAFullMinute(t *testing.T) {
++	if startWait <= cmdWindow {
++		t.Fatalf("startWait %s must be longer than the %s window", startWait, cmdWindow)
++	}
++}
++
++// takeTurnFor counts the turns used this minute.
++func TestTakeTurnForCounts(t *testing.T) {
++	cmdMu.Lock()
++	cmdTimes, cmdPause = nil, time.Time{}
++	cmdMu.Unlock()
++	for want := 1; want <= 3; want++ {
++		n, err := takeTurnFor(time.Now(), false, "x")
++		if err != nil || n != want {
++			t.Fatalf("turn %d: got %d, %v", want, n, err)
++		}
++	}
++}
