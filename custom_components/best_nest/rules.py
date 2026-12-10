@@ -56,6 +56,9 @@ def _dur(minutes: int) -> str:
     h = minutes // 60
     return f"{h} hour{'s' if h > 1 else ''}"
 SEEN_KEEP = 600  # seconds a Nest event id is remembered (the late original can be ~1 min behind its quick copy)
+# A ring this soon after the same rule's alert from the same camera replaces that notification (same tag) instead of
+# adding a second one: the visitor seen at the door, then pressing the bell, is one notification that becomes "Doorbell".
+RING_REPLACES = 120  # seconds
 SENSOR_NAME = re.compile(r"(?i)\s*motion( sensor)?( motion)?$")
 
 _tpl = vol.Any(cv.string, bool, int, float, list)
@@ -134,6 +137,7 @@ class Security:
         self.d: dict[str, Any] = {}
         self.switch: dict[str, bool] = {"disarmed": False, "vacation": False, "describe": True, "verify": True}
         self._seen: dict[str, float] = {}
+        self._tags: dict[tuple[str, str], tuple[float, str]] = {}   # (rule, stream) -> last alert's time and tag
         self._unsubs: list[Callable[[], None]] = []
         self._listeners: list[Callable[[], None]] = []
 
@@ -418,6 +422,13 @@ class Security:
             extra["url"] = tap
         if not camera:
             return
+        if v["camera"] and not v["entity_id"]:
+            now = time.time()
+            self._tags = {k: t for k, t in self._tags.items() if now - t[0] < RING_REPLACES}
+            prev = self._tags.get((rule["id"], v["camera"]))
+            tag = prev[1] if prev and v["event"] == "ring" else f"bestnest_{rule['id']}_{v['camera']}_{int(now * 1000)}"
+            self._tags[(rule["id"], v["camera"])] = (now, tag)
+            extra["tag"] = tag
         await self.hass.services.async_call(DOMAIN, "send_alert", {
             "camera": camera, "title": title, "message": message,
             "notify": rule.get("notify") or self.s["notify"], "level": level, "seconds": self.s["seconds"],

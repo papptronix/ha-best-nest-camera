@@ -160,6 +160,7 @@ async def _send(hass: HomeAssistant, entry, data: dict[str, Any]) -> None:
             ready[ev.data["stage"]].set_result(ev.data)
 
     unsub = hass.bus.async_listen(EVENT_ALERT, on_alert)
+    base: dict[str, Any] = {}
     try:
         q = {"slot": slot, "src": stream, "name": name, "secs": data["seconds"]}
         if data.get("nest_media", "").startswith("/api/nest/event_media/"):
@@ -173,6 +174,10 @@ async def _send(hass: HomeAssistant, entry, data: dict[str, Any]) -> None:
         tag = f"bestnest_{name}"
         base = {"entity_id": view, "tag": tag, "group": "bestnest", **({"url": data["url"]} if data.get("url") else {}),
                 **{k: v for k, v in data["data"].items() if k != "push"}}
+        # A later alert can take over this notification (the same tag, e.g. a ring replacing "Person seen"): from then on
+        # this alert's AI updates would overwrite it, so they stop (_describe checks the owner).
+        store.setdefault("tag_owner", {})[base["tag"]] = name
+        data["_alert"] = name
         await _notify(hass, data["notify"], data["title"], data["message"] or "Camera alert", {**base, "push": push})
         ai = entry.options.get(CONF_AI_TASK)
         sw = getattr(store.get("security"), "switch", {})
@@ -184,6 +189,9 @@ async def _send(hass: HomeAssistant, entry, data: dict[str, Any]) -> None:
                 _LOGGER.exception("Best Nest Camera alert: the AI looks failed")
     finally:
         unsub()
+        owners = store.get("tag_owner", {})
+        if base and owners.get(base["tag"]) == name:
+            owners.pop(base["tag"], None)
 
 
 def _push(level: str) -> dict:
@@ -240,6 +248,9 @@ async def _describe(hass: HomeAssistant, entry, ai: str, data: dict[str, Any], s
     title, message, secs = data["title"], data["message"], data["seconds"]
     quiet = {**base, "push": QUIET}
     cars = _cars(hass, entry)
+
+    def mine() -> bool:   # still this alert's notification (not taken over by a later alert with the same tag)
+        return hass.data[DOMAIN].get("tag_owner", {}).get(base["tag"]) == data.get("_alert")
     # The add-on swaps a small startup frame for a sharper one ~6-10 s in: wait for it (the AI and the update get the
     # full-size picture).
     try:
@@ -265,7 +276,8 @@ async def _describe(hass: HomeAssistant, entry, ai: str, data: dict[str, Any], s
             # Nest's picture shows the subject better: it becomes the alert's picture (and opens its replay).
             await hass.services.async_call(DOMAIN, "alert_picture", {"slot": int(slot), "source": picture}, blocking=True)
             await asyncio.sleep(2)
-        await _notify(hass, data["notify"], title, f"{described}\n{message}".strip(), quiet)
+        if mine():
+            await _notify(hass, data["notify"], title, f"{described}\n{message}".strip(), quiet)
     visible1 = not described or _yes((seen or {}).get("subject_visible"), True)
     motion: dict | None = None
     described2, visible2 = "", False
@@ -288,8 +300,9 @@ async def _describe(hass: HomeAssistant, entry, ai: str, data: dict[str, Any], s
                 await _log(hass, "Best Nest Camera alert second look", f"{title}: {described2}", view)
                 await hass.services.async_call(DOMAIN, "alert_picture", {"slot": int(slot), "source": "motion"}, blocking=True)
                 await asyncio.sleep(2)
-                await _notify(hass, data["notify"], title, f"{described2}\n{message}".strip(), quiet)
-    if not data["verify"]:
+                if mine():
+                    await _notify(hass, data["notify"], title, f"{described2}\n{message}".strip(), quiet)
+    if not data["verify"] or not mine():
         return
     nothing_moved = bool(motion) and not _yes(motion.get("moved"), False)
     if described and not visible1 and not visible2 and (described2 or nothing_moved):
