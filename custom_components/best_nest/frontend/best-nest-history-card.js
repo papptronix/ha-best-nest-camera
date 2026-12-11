@@ -16,6 +16,8 @@
 // config}, fill (the card fills the screen, the list scrolls), scope (when it records, shown under the list),
 // url_path (the page the card lives on, for links).
 
+// The address the app opened at: a camera opened straight from a notification has nothing before it to go back to.
+const BN_FIRST_URL = location.href;
 const FILE_RE = /^(\d{2})(\d{2})(\d{2})\.([a-z_]+)\.([a-z,]+)\.([A-Za-z0-9,-]+)\.(\d+)\.(\d+)\.(m[01])\.(jpg|mp4|nest\.mp4|webp|boxes\.svg|nest\.boxes\.svg)$/;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const PRIORITY = ["ring", "person", "open", "unlock", "motion", "sound", "test"];
@@ -449,7 +451,18 @@ class BestNestHistoryCard extends HTMLElement {
     r.getElementById("sx").addEventListener("click", () => this._endSearch());
     this.$sbox.addEventListener("submit", (e) => { e.preventDefault(); this.$sq.blur(); this._runSearch(this.$sq.value); });
     this._backVis();
-    this.$back.addEventListener("click", () => history.back());
+    this.$back.addEventListener("click", () => {
+      // Opened straight at a camera (a notification, a link from outside): nothing in the app to go back to, so the
+      // page's cameras. Else back; if that went nowhere (the first page after all), the page's cameras too.
+      const cameras = () => {
+        history.replaceState(null, "", `/${this.c.url_path || "best-nest"}`);
+        window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: true } }));
+      };
+      if (location.href === BN_FIRST_URL) return cameras();
+      const before = location.href;
+      history.back();
+      setTimeout(() => { if (location.href === before) cameras(); }, 400);
+    });
     this.$livebtn.addEventListener("click", () => { this._picked = false; this._render(); });
     this.$daybtn.addEventListener("click", (e) => { e.stopPropagation(); this._menu(this.$menu.hidden); });
     this.$menu.addEventListener("click", (e) => { const b = e.target.closest("[data-day]"); if (!b) return;
