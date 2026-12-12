@@ -12,7 +12,9 @@ Modes (option `security`):
 Switches: Alerts disarmed (everything off; re-armed when someone arrives or the last person leaves, and at `rearm_at`),
 Vacation mode, AI descriptions, AI false-alarm check. Buttons: Snooze 15 min ("It's me"), Reset away alert (disarms
 and fires `bestnest_reset`). Notification buttons: reset, its_me (all alerts 15 min), snooze (this rule: 5 min,
-15 min, 1 hour, or the rule's `snooze_for`) and per-rule "Snooze N hours" (`snooze_hours`).
+15 min, 1 hour, or the rule's `snooze_for`) and per-rule "Snooze N hours" (`snooze_hours`); respond (doorbells only:
+"Respond" opens the setting `respond_url`, default the Google Home app, where the doorbell's Quick Responses are: Google's
+camera API takes no audio in, so Best Nest can't send them itself, tested 2026-12-12).
 
 Events are deduplicated by Nest's event id, so a quick copy of an event (e.g. from a doorbell's event entity) and
 Nest's later original alert once.
@@ -82,7 +84,7 @@ RULE = vol.Schema({
     vol.Optional("title", default="{{ event_title }}"): cv.string,
     vol.Optional("message", default="{{ camera_name }}"): cv.string,
     vol.Optional("camera"): cv.string,          # template: the camera to show (stream or camera entity)
-    vol.Optional("buttons", default=[]): vol.Any(cv.string, vol.All(cv.ensure_list, [vol.In(["reset", "its_me", "snooze"])])),
+    vol.Optional("buttons", default=[]): vol.Any(cv.string, vol.All(cv.ensure_list, [vol.In(["reset", "its_me", "snooze", "respond"])])),
     vol.Optional("cooldown", default=0): vol.All(vol.Coerce(float), vol.Range(min=0, max=1440)),  # minutes
     vol.Optional("cooldown_group"): cv.string,
     vol.Optional("cooldown_reset", default=[]): vol.All(cv.ensure_list, [cv.entity_id]),
@@ -93,6 +95,21 @@ RULE = vol.Schema({
     vol.Optional("notify"): vol.All(cv.ensure_list, [cv.string]),
     vol.Optional("vars", default={}): dict,
 }, extra=vol.PREVENT_EXTRA)
+# A doorbell's "Respond" (its notifications and its page): the Google Home app, where its Quick Responses and talk are.
+RESPOND_URL = "googlehome://"
+
+
+def doorbells(hass: HomeAssistant, devices: dict[str, str]) -> list[str]:
+    """The streams that are doorbells (their Nest device's model or name says so)."""
+    reg = dr.async_get(hass)
+    out = []
+    for stream, device in devices.items():
+        dev = reg.async_get(device)
+        if dev and "doorbell" in f"{dev.model or ''} {dev.name or ''}".lower():
+            out.append(stream)
+    return out
+
+
 SETTINGS = vol.Schema({
     vol.Optional("presence", default="zone.home"): cv.entity_id,
     vol.Optional("guest"): cv.entity_id,
@@ -104,6 +121,7 @@ SETTINGS = vol.Schema({
     vol.Optional("default_zone", default={}): {cv.string: cv.string},   # stream -> zone named when Nest gives none
     vol.Optional("tap", default={}): {cv.string: cv.string},            # stream -> where tapping the alert opens
     vol.Optional("seconds", default=20): vol.All(vol.Coerce(int), vol.Range(min=5, max=60)),
+    vol.Optional("respond_url", default=RESPOND_URL): cv.string,        # the doorbells' Respond button ("" = none)
     vol.Optional("vars", default={}): dict,
     # AI watches (watches.py)
     vol.Optional("package"): {vol.Required("camera"): cv.string, vol.Optional("door"): cv.entity_id,
@@ -406,7 +424,10 @@ class Security:
             buttons = self._render(buttons, v) or []
         actions: list[dict[str, Any]] = []
         for b in buttons if isinstance(buttons, list) else []:
-            if b == "reset":
+            if b == "respond":   # first: what you'd do about a ring
+                if self.s["respond_url"] and v["camera"] in doorbells(self.hass, self.devices()):
+                    actions.insert(0, {"action": "URI", "title": "Respond", "uri": self.s["respond_url"]})
+            elif b == "reset":
                 actions.append({"action": ACTION_RESET, "title": "Reset away alert", "destructive": True})
             elif b == "its_me":
                 actions.append({"action": ACTION_ITS_ME, "title": "It's me (15 min)"})

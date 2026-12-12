@@ -27,7 +27,7 @@ from homeassistant.loader import async_get_integration
 from .const import (CARD, CONF_AI_TASK, CONF_REC_ALWAYS, CONF_REC_NEVER, CONF_RULES, CONF_SECURITY, CONF_TABS, CONF_TITLE,
                     DEFAULT_TITLE, DOMAIN, PANEL_URL, ROOT, URL_BASE)
 from .alerts import async_setup_alerts, async_setup_picture, async_setup_tools
-from .rules import Security, async_setup_rule_services, validate
+from .rules import RESPOND_URL, Security, async_setup_rule_services, validate
 from .search import ws_search
 from .timeline import Timeline
 from .watches import Watches
@@ -178,6 +178,9 @@ async def ws_config(hass: HomeAssistant, connection: websocket_api.ActiveConnect
         "cameras": cameras, "zones": zones, "scope": scope,
         "url_path": PANEL_URL, "entities": entities, "events": events, "tabs": tabs,
         "ai": bool(entry and entry.options.get(CONF_AI_TASK)),   # the AI search button
+        # A doorbell's page has "Respond": the Google Home app (Quick Responses, talk), or the setting respond_url
+        "respond": {"url": str(((entry.options.get("security") or {}) if entry else {}).get("respond_url", RESPOND_URL)),
+                    "cameras": doorbells},
     })
 
 

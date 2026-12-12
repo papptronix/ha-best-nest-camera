@@ -194,7 +194,15 @@ class BestNestHistoryCard extends HTMLElement {
   }
 
   // Back, to where the camera was opened from; not on a page tab that is just this one camera (the page sets noback).
-  _backVis() { if (this.$back) this.$back.hidden = !this._fromNav || this.hasAttribute("noback"); }
+  _backVis() { if (this.$back) { this.$back.hidden = !this._fromNav || this.hasAttribute("noback"); this._fitBar(); } }
+
+  // "Respond" shows just its icon when the bar has no room for its word.
+  _fitBar() {
+    const bar = this.$resp && this.$resp.parentElement;
+    if (!bar) return;
+    bar.classList.remove("tight");
+    if (!this.$resp.hidden && bar.scrollWidth > bar.clientWidth + 1) bar.classList.add("tight");
+  }
 
   _openPending() {
     const ev = this._pendingEvent;
@@ -321,6 +329,14 @@ class BestNestHistoryCard extends HTMLElement {
       button, .row, .bar, .filters, .chips { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
                -webkit-tap-highlight-color: transparent; }
       .round[hidden] { display: none; }
+      /* A doorbell's "Respond" (owner 2026-12-12): opens the Google Home app, where its Quick Responses are (Google's camera
+         API takes no audio in). Just the icon when the bar is short of room. */
+      .respond { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 18px 0 14px; border-radius: 22px;
+                 background: var(--primary-color, #03a9f4); color: var(--text-primary-color, #fff); font-size: 16px;
+                 text-decoration: none; white-space: nowrap; flex: 0 0 auto; -webkit-tap-highlight-color: transparent; }
+      .respond[hidden] { display: none; }
+      .bar.tight .respond { width: 44px; padding: 0; justify-content: center; }
+      .bar.tight .respond span { display: none; }
       .menu { position: absolute; left: 12px; top: 58px; z-index: 5; min-width: 220px; max-height: 50vh; overflow-y: auto;
               background: var(--bg-sel); border-radius: 18px; padding: 6px; box-shadow: 0 10px 30px rgba(0,0,0,.25);
               -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4); }
@@ -423,6 +439,7 @@ class BestNestHistoryCard extends HTMLElement {
         <button class="daybtn" id="daybtn" aria-haspopup="listbox" aria-expanded="false">
           <ha-icon icon="mdi:calendar-blank-outline"></ha-icon><span id="daylabel">Today</span></button>
         <div class="sp"></div>
+        <a class="respond" id="resp" aria-label="Respond in the Google Home app" hidden><ha-icon icon="mdi:message-reply-text-outline"></ha-icon><span>Respond</span></a>
         <button class="round" id="filt" aria-label="Filter events" aria-expanded="false"><ha-icon icon="mdi:filter-variant"></ha-icon></button>
         <button class="round" id="sbtn" aria-label="Search events" hidden><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="10" cy="11.5" r="5.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M14.3 15.8 19.5 21" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path fill="currentColor" d="M18.5 1.8l.95 2.25 2.25.95-2.25.95-.95 2.25-.95-2.25-2.25-.95 2.25-.95z"/></svg></button>
         <div class="menu" id="daymenu" role="listbox" aria-label="Day" hidden></div>
@@ -441,7 +458,7 @@ class BestNestHistoryCard extends HTMLElement {
     Object.assign(this, { $player: $("player"), $frame: $("frame"), $video: $("video"), $box: $("mbox"), $still: $("still"), $play: $("play"),
       $pill: $("pill"), $daybtn: $("daybtn"), $daylabel: $("daylabel"), $menu: $("daymenu"), $filt: $("filt"),
       $filters: $("filters"), $cams: $("cams"), $kinds: $("kinds"), $zones: $("zones"), $list: $("list"),
-      $back: $("back"), $livebtn: $("livebtn"), $sbtn: $("sbtn"), $sbox: $("sbox"), $sq: $("sq") });
+      $back: $("back"), $livebtn: $("livebtn"), $sbtn: $("sbtn"), $sbox: $("sbox"), $sq: $("sq"), $resp: $("resp") });
     // The AI search (owner 2026-12-08): what you ask for, among the camera picked's events (or every camera's), the
     // filters left aside
     this.$sbtn.addEventListener("click", () => {
@@ -872,6 +889,11 @@ class BestNestHistoryCard extends HTMLElement {
       .concat(zones.map((z) => chip("zone", z, this._zoneName(z), this._zone === z, inZone(z)))).join("") : "";
     this.$filt.hidden = cams.length < 2 && groups.length < 2 && zones.length < 2;
     this.$sbtn.hidden = !this.c.ai;
+    const rs = this.c.respond || {};
+    const respond = !!(rs.url && this._cam && (rs.cameras || []).includes(this._cam));
+    this.$resp.hidden = !respond;
+    if (respond && this.$resp.getAttribute("href") !== rs.url) this.$resp.setAttribute("href", rs.url);
+    this._fitBar();
     if (this.$filt.hidden) this.$filters.hidden = true;
     else if (this._openFilters) this.$filters.hidden = false;
     if (this._days && this._items) this._openFilters = false;
