@@ -439,7 +439,7 @@ class BestNestHistoryCard extends HTMLElement {
         <button class="daybtn" id="daybtn" aria-haspopup="listbox" aria-expanded="false">
           <ha-icon icon="mdi:calendar-blank-outline"></ha-icon><span id="daylabel">Today</span></button>
         <div class="sp"></div>
-        <a class="respond" id="resp" aria-label="Respond in the Google Home app" hidden><ha-icon icon="mdi:message-reply-text-outline"></ha-icon><span>Respond</span></a>
+        <a class="respond" id="resp" target="_blank" rel="noopener" aria-label="Respond in the Google Home app" hidden><ha-icon icon="mdi:message-reply-text-outline"></ha-icon><span>Respond</span></a>
         <button class="round" id="filt" aria-label="Filter events" aria-expanded="false"><ha-icon icon="mdi:filter-variant"></ha-icon></button>
         <button class="round" id="sbtn" aria-label="Search events" hidden><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="10" cy="11.5" r="5.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M14.3 15.8 19.5 21" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path fill="currentColor" d="M18.5 1.8l.95 2.25 2.25.95-2.25.95-.95 2.25-.95-2.25-2.25-.95 2.25-.95z"/></svg></button>
         <div class="menu" id="daymenu" role="listbox" aria-label="Day" hidden></div>

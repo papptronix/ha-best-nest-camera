@@ -165,7 +165,7 @@ anything afterwards. A rule:
 
 **Respond** (a doorbell's alerts, and a button on the doorbell's page) opens the Google Home app, where the doorbell's
 Quick Responses and talk are: Google's camera API only sends sound out (it refuses an offer to send audio in), so Best
-Nest can't play them itself. The setting `respond_url` (default `googlehome://`) changes where it goes; `""` hides it.
+Nest can't play them itself. The setting `respond_url` (default `https://home.google.com/home-app/`, a link the Google Home app opens) changes where it goes; `""` hides it.
 
 Every alert from a rule with `snooze` has **Snooze 5 min / 15 min / 1 hour** buttons: they mute that rule only (a
 doorbell ring still comes through), not your other alerts. **It's me** mutes all of them for 15 minutes.

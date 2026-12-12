@@ -96,7 +96,9 @@ RULE = vol.Schema({
     vol.Optional("vars", default={}): dict,
 }, extra=vol.PREVENT_EXTRA)
 # A doorbell's "Respond" (its notifications and its page): the Google Home app, where its Quick Responses and talk are.
-RESPOND_URL = "googlehome://"
+# A web link the app claims on iPhone (home.google.com's apple-app-site-association: /home-app/*): "googlehome://" isn't
+# its scheme (owner 2026-12-12: it didn't open). Android opens the same link in the app or the browser.
+RESPOND_URL = "https://home.google.com/home-app/"
 
 
 def doorbells(hass: HomeAssistant, devices: dict[str, str]) -> list[str]:
