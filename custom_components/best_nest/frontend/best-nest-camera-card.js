@@ -198,11 +198,20 @@ if (!window.customCards.some((c) => c.type === "best-nest-camera-card")) {
       card.style.cursor = "pointer";
     }
   };
+  // WebRTC Camera 3.7.1 turned the play button into a play/pause button that is always there; on Best Nest's cards it
+  // shows only while the video is paused, as before (a live camera has nothing to pause).
+  const playOnlyPaused = (card) => {
+    const v = card.__bestnest && card.video;
+    if (!v) return;
+    const upd = () => { const b = card.querySelector && card.querySelector(".controls .play"); if (b) b.style.display = v.paused ? "block" : "none"; };
+    if (!v.__bnPlay) { v.__bnPlay = true; ["play", "playing", "pause", "emptied"].forEach((e) => v.addEventListener(e, upd)); }
+    upd();
+  };
   const renderUI0 = P.renderCustomUI;
-  P.renderCustomUI = function () { const r = renderUI0.apply(this, arguments); try { addHistory(this); } catch (e) {} return r; };
+  P.renderCustomUI = function () { const r = renderUI0.apply(this, arguments); try { addHistory(this); playOnlyPaused(this); } catch (e) {} return r; };
   // Cards drawn before this module loaded (on every device; the iPhone part below walks them again for its zoom).
   const walkHist = (root) => root.querySelectorAll("*").forEach((el) => {
-    if (el.tagName === "WEBRTC-CAMERA") { try { addHistory(el); } catch (e) {} }
+    if (el.tagName === "WEBRTC-CAMERA") { try { addHistory(el); playOnlyPaused(el); } catch (e) {} }
     if (el.shadowRoot) walkHist(el.shadowRoot);
   });
   walkHist(document);

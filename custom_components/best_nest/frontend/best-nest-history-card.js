@@ -1440,7 +1440,7 @@ class BestNestPanel extends HTMLElement {
       window.__camHandoff = { stream: cam, card: inner, parent: inner.parentNode, next: inner.nextSibling, t: Date.now() };
     this._historyCard();
     this._card.toggleAttribute("noback", noback);
-    this.toggleAttribute("incam", !!cam);
+    this.toggleAttribute("incam", !!cam && !noback);   // a tab of one camera keeps the tabs (it has no Back)
     // Hidden but still laid out where it was (display: none made the players drop and reconnect their streams); the
     // grid's scroll position is kept for coming back.
     for (const n of [...this.$body.children]) {
