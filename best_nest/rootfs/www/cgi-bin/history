@@ -6,7 +6,7 @@
 # GET /cgi-bin/history?mode=previews (or repreviews): the moving thumbnails missing from the saved clips (all again).
 printf 'Content-Type: text/plain\r\n\r\n'
 q() { echo "$QUERY_STRING" | tr '&' '\n' | sed -n "s/^$1=//p" | head -1; }
-s=$(q s | tr -cd 'a-z_')
+s=$(q s | tr -cd 'a-z0-9_')
 t=$(q t | tr -cd '0-9')
 k=$(q k | tr -cd 'a-z')
 z=$(q z | tr -cd 'A-Za-z0-9-' | cut -c1-40)

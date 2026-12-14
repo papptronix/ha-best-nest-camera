@@ -24,7 +24,7 @@ from .const import CONF_AI_TASK, DOMAIN, ROOT
 
 _LOGGER = logging.getLogger(__name__)
 DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-FILE_RE = re.compile(r"^(\d{2})(\d{2})(\d{2})\.([a-z_]+)\.([a-z,]+)\.([A-Za-z0-9,-]+)\.(\d+)\.(\d+)\.(m[01])\.jpg$")
+FILE_RE = re.compile(r"^(\d{2})(\d{2})(\d{2})\.([a-z0-9_]+)\.([a-z,]+)\.([A-Za-z0-9,-]+)\.(\d+)\.(\d+)\.(m[01])\.jpg$")
 PER_CALL = 10       # pictures in one caption call
 AT_ONCE = 4         # caption calls running together
 MOST = 400          # events looked at in one search (the newest)
@@ -149,7 +149,7 @@ class Search:
 @websocket_api.websocket_command({
     vol.Required("type"): "best_nest/search",
     vol.Required("query"): vol.All(str, vol.Length(min=1, max=200)),
-    vol.Optional("camera"): vol.Any(None, vol.Match(r"^[a-z_]+$")),
+    vol.Optional("camera"): vol.Any(None, vol.Match(r"^[a-z0-9_]+$")),
 })
 @websocket_api.async_response
 async def ws_search(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:

@@ -7,7 +7,7 @@
 # script.security_alert_media just before it sends the notification, so the slot is ready when the iPhone asks for it.
 printf 'Content-Type: text/plain\r\n\r\n'
 slot=$(echo "$QUERY_STRING" | sed -n 's/.*slot=\([0-9][0-9]\).*/\1/p')
-src=$(echo "$QUERY_STRING" | sed -n 's/.*src=\([a-z_]*\).*/\1/p')
+src=$(echo "$QUERY_STRING" | sed -n 's/.*src=\([a-z0-9_]*\).*/\1/p')
 name=$(echo "$QUERY_STRING" | sed -n 's/.*name=\([A-Za-z0-9_]*\).*/\1/p')
 secs=$(echo "$QUERY_STRING" | sed -n 's/.*secs=\([0-9]*\).*/\1/p')
 # Nest's own clip of the event (the doorbell's: 10 frames across the event), which alert_record.sh saves as

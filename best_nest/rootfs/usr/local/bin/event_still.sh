@@ -10,7 +10,7 @@
 # 30-60 s late). The media can take a little while to be ready: tried for up to a minute (as footage.sh).
 . /usr/local/bin/frames.sh  # looks_real
 src=$1; nest=$2; t=$3
-case "$src" in ""|*[!a-z_]*) exit 1 ;; esac
+case "$src" in ""|*[!a-z0-9_]*) exit 1 ;; esac
 case "$nest" in /api/nest/event_media/*) ;; *) exit 1 ;; esac
 case "$t" in ""|*[!0-9]*) t=$(date +%s) ;; esac
 DIR=$SNAPSHOTS; mkdir -p "$DIR"

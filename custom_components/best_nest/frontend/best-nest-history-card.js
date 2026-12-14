@@ -18,7 +18,7 @@
 
 // The address the app opened at: a camera opened straight from a notification has nothing before it to go back to.
 const BN_FIRST_URL = location.href;
-const FILE_RE = /^(\d{2})(\d{2})(\d{2})\.([a-z_]+)\.([a-z,]+)\.([A-Za-z0-9,-]+)\.(\d+)\.(\d+)\.(m[01])\.(jpg|mp4|nest\.mp4|webp|boxes\.svg|nest\.boxes\.svg)$/;
+const FILE_RE = /^(\d{2})(\d{2})(\d{2})\.([a-z0-9_]+)\.([a-z,]+)\.([A-Za-z0-9,-]+)\.(\d+)\.(\d+)\.(m[01])\.(jpg|mp4|nest\.mp4|webp|boxes\.svg|nest\.boxes\.svg)$/;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const PRIORITY = ["ring", "person", "open", "unlock", "motion", "sound", "test"];
 const GROUP = { ring: "ring", person: "person", open: "door", unlock: "door", motion: "other", sound: "other", test: "other" };
@@ -167,7 +167,7 @@ class BestNestHistoryCard extends HTMLElement {
     // The page opening: its events just appear (only ones that arrive later slide in)
     this._quietUntil = performance.now() + 2000;
     const cam = (q.get("camera") || "").toLowerCase();
-    if (!/^[a-z_]+$/.test(cam)) {
+    if (!/^[a-z0-9_]+$/.test(cam)) {
       // Opened plainly (the sidebar) after a camera's timeline: all cameras again.
       if (this._fromNav) {
         this._fromNav = false; this._cam = null; this._picked = false; this._openFilters = false;
@@ -1406,7 +1406,7 @@ class BestNestPanel extends HTMLElement {
 
   _tabsRow() {
     const tabs = this._tabs().map((t) => ({ id: slug(t.name), name: t.name })).concat([{ id: HISTORY_TAB, name: "History" }]);
-    this.$tabs.innerHTML = tabs.map((t) => `<button class="tab" role="tab" data-tab="${t.id}">${String(t.name).replace(/[<&"]/g, "")}</button>`).join("") +
+    this.$tabs.innerHTML = tabs.map((t) => `<button class="tab" role="tab" data-tab="${t.id}">${esc(t.name)}</button>`).join("") +
       `<div class="ink now" aria-hidden="true"></div>`;
   }
 
@@ -1619,7 +1619,7 @@ class BestNestPanel extends HTMLElement {
         const ago = mins < 1 ? "just now" : mins < 60 ? `${mins} min ago` : mins < 1440 ? `${Math.round(mins / 60)} h ago` : `${Math.round(mins / 1440)} d ago`;
         const day = d.toDateString() === now.toDateString() ? "" : ` ${d.toLocaleDateString([], { weekday: "short" })}`;
         const kind = EVENT_KIND[best.type] || String(best.type || "Event").replace(/^camera_/, "").replace(/^./, (c) => c.toUpperCase());
-        html = `<ha-icon icon="mdi:history"></ha-icon>Last: <b>${kind}</b> · ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}${day} · ${ago}`;
+        html = `<ha-icon icon="mdi:history"></ha-icon>Last: <b>${esc(kind)}</b> · ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}${day} · ${ago}`;
       }
       if (cap.__html !== html) { cap.__html = html; cap.innerHTML = html; }
     }

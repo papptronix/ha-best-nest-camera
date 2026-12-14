@@ -176,7 +176,7 @@ if (!window.customCards.some((c) => c.type === "best-nest-camera-card")) {
     const cfg = card.__camZoomConfig || card.config || {};
     const stream = String(cfg.url || "").replace(/_mjpeg$/, "");
     const controls = card.querySelector && card.querySelector(".controls");
-    if (!stream || !/^[a-z_]+$/.test(stream) || !controls) return;
+    if (!stream || !/^[a-z0-9_]+$/.test(stream) || !controls) return;
     card.__camHist = true;
     const ic = document.createElement("ha-icon");
     ic.className = "history";

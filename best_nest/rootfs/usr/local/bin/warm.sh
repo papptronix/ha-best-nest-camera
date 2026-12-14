@@ -7,7 +7,7 @@
 # one (go2rtc stops a stream as soon as its last consumer leaves), so the stream stays up <seconds> from the latest
 # call. Used by build/doorbell_warm.py: someone at the front door.
 src=$1; secs=${2:-120}
-case "$src" in ""|*[!a-z_]*) exit 1 ;; esac
+case "$src" in ""|*[!a-z0-9_]*) exit 1 ;; esac
 pidf=/tmp/warm_$src.pid
 curl -sf -m $((secs + 30)) -o /dev/null "$API/stream.mp4?src=$src&duration=$secs" &
 new=$!

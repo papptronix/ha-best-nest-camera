@@ -4,7 +4,7 @@
 # GET /cgi-bin/warm?src=<stream>&secs=<seconds>: starts warm.sh in the background (keeps the stream running for
 # <seconds>, at most 600) and returns at once. Used by build/doorbell_warm.py.
 printf 'Content-Type: text/plain\r\n\r\n'
-src=$(echo "$QUERY_STRING" | sed -n 's/.*src=\([a-z_]*\).*/\1/p')
+src=$(echo "$QUERY_STRING" | sed -n 's/.*src=\([a-z0-9_]*\).*/\1/p')
 secs=$(echo "$QUERY_STRING" | sed -n 's/.*secs=\([0-9]*\).*/\1/p')
 if [ -z "$src" ]; then echo "missing src"; exit 0; fi
 [ "${secs:-120}" -gt 600 ] && secs=600

@@ -5,7 +5,7 @@
 # starts event_still.sh in the background (the camera's dashboard poster from Nest's picture of the event) and returns
 # at once. Used by build/camera_snapshots.py on doorbell events.
 printf 'Content-Type: text/plain\r\n\r\n'
-src=$(echo "$QUERY_STRING" | sed -n 's/.*src=\([a-z_]*\).*/\1/p')
+src=$(echo "$QUERY_STRING" | sed -n 's/.*src=\([a-z0-9_]*\).*/\1/p')
 t=$(echo "$QUERY_STRING" | sed -n 's/.*[?&]t=\([0-9]*\).*/\1/p; s/^t=\([0-9]*\).*/\1/p' | head -1)
 raw=$(echo "$QUERY_STRING" | sed -n 's/.*nest=\([^&]*\).*/\1/p')
 # URL-decode, then allow only what a Nest media path can contain (it must be one of HA's /api/nest/event_media/ paths).

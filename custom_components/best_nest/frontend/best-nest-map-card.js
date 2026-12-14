@@ -19,7 +19,7 @@
 const TIMELINE = "sensor.bestnest_timeline";
 const ROOT = "bestnest";
 const PEOPLE = ["person", "ring"];
-const FILE_RE = /^(\d{6}\.[a-z_]+\.[a-z,]+\.[A-Za-z0-9,-]+\.\d+\.\d+\.m[01])\.(mp4|nest\.mp4|webp|jpg|boxes\.svg|nest\.boxes\.svg)$/;
+const FILE_RE = /^(\d{6}\.[a-z0-9_]+\.[a-z,]+\.[A-Za-z0-9,-]+\.\d+\.\d+\.m[01])\.(mp4|nest\.mp4|webp|jpg|boxes\.svg|nest\.boxes\.svg)$/;
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
