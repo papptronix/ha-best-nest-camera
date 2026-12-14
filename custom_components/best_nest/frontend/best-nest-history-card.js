@@ -145,6 +145,7 @@ class BestNestHistoryCard extends HTMLElement {
 
   connectedCallback() {
     if (this._fit) requestAnimationFrame(this._fit);
+    this._watchBar();
     window.addEventListener("location-changed", this._onLoc);
     window.addEventListener("popstate", this._onLoc);
     if (this._hass) { this._fromUrl(); this._render(); }
@@ -153,6 +154,7 @@ class BestNestHistoryCard extends HTMLElement {
   disconnectedCallback() {
     window.removeEventListener("location-changed", this._onLoc);
     window.removeEventListener("popstate", this._onLoc);
+    if (this._barRO) { this._barRO.disconnect(); this._barRO = null; }
     this._hideLive();   // leaving the page stops the live stream (a handed-over card goes home)
     this._src = null;
     this._urlKey = null;  // coming back through a camera's history icon applies that camera again
@@ -195,6 +197,12 @@ class BestNestHistoryCard extends HTMLElement {
 
   // Back, to where the camera was opened from; not on a page tab that is just this one camera (the page sets noback).
   _backVis() { if (this.$back) { this.$back.hidden = !this._fromNav || this.hasAttribute("noback"); this._fitBar(); } }
+
+  // The bar's width changes (rotate, panel resize, fonts loading): refit Respond.
+  _watchBar() {
+    if (!this.$resp || this._barRO || !window.ResizeObserver) return;
+    this._barRO = new ResizeObserver(() => this._fitBar()); this._barRO.observe(this.$resp.parentElement);
+  }
 
   // "Respond" shows just its icon when the bar has no room for its word.
   _fitBar() {
@@ -317,6 +325,7 @@ class BestNestHistoryCard extends HTMLElement {
       .sp { flex: 1; }
       .daybtn { display: inline-flex; align-items: center; gap: 10px; height: 44px; padding: 0 20px 0 16px; border: 0;
                 border-radius: 22px; background: var(--bg); color: var(--primary-text-color); font-size: 16px; cursor: pointer;
+                white-space: nowrap; flex: 0 0 auto;   /* never squeezed onto 3 lines: Respond gives way instead (_fitBar) */
                 -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); }
       .round { width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--bg); color: var(--primary-text-color);
                display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
@@ -459,6 +468,7 @@ class BestNestHistoryCard extends HTMLElement {
       $pill: $("pill"), $daybtn: $("daybtn"), $daylabel: $("daylabel"), $menu: $("daymenu"), $filt: $("filt"),
       $filters: $("filters"), $cams: $("cams"), $kinds: $("kinds"), $zones: $("zones"), $list: $("list"),
       $back: $("back"), $livebtn: $("livebtn"), $sbtn: $("sbtn"), $sbox: $("sbox"), $sq: $("sq"), $resp: $("resp") });
+    this._watchBar();
     // The AI search (owner 2026-12-08): what you ask for, among the camera picked's events (or every camera's), the
     // filters left aside
     this.$sbtn.addEventListener("click", () => {
@@ -765,7 +775,8 @@ class BestNestHistoryCard extends HTMLElement {
     for (const h of this.$list.querySelectorAll(".dh.stuck")) if (h !== cur) h.classList.remove("stuck");
     if (cur) cur.classList.toggle("stuck", this.$list.scrollTop > 2);
     this._viewDay = d;
-    this.$daylabel.textContent = d ? this._dayLabel(d) : "Today";
+    const label = d ? this._dayLabel(d) : "Today";
+    if (this.$daylabel.textContent !== label) { this.$daylabel.textContent = label; this._fitBar(); }   // "Thu, Dec 3" is wider than "Today"
   }
 
   _inZone(i, z) { return z === NOZONE ? !i.zones.length : i.zones.includes(z); }

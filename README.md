@@ -14,7 +14,7 @@ streams that keep working, all inside Home Assistant.
 
 *Want more than just a live view of your Nest cameras in Home Assistant? This is the package for you.*
 
-<p align="center"><img src="docs/screens.png" alt="Best Nest Camera on three phones: the Outside tab live, a doorbell alert pressed and held (live picture, the AI's description of a delivery, snooze buttons), and that delivery on the doorbell's page with a box following the driver and the AI search button" width="800"></p>
+<p align="center"><img src="docs/screens.png" alt="Best Nest Camera on three phones: the Outside tab live, a doorbell alert pressed and held (live picture, the AI's description of a delivery, Respond and snooze buttons), and that delivery on the doorbell's page with a box following the driver, the Respond button and the AI search button" width="800"></p>
 
 ## Why Best Nest Camera
 
@@ -22,17 +22,18 @@ streams that keep working, all inside Home Assistant.
 - 🖼️ **A history like the Nest app.** Day picker, filters by camera, type and zone, and moving thumbnails that zoom in on what moved.
 - 🟨 **See the motion at a glance.** A yellow box follows whatever moved while a clip plays.
 - 🚨 **Alerts that play live.** Press and hold a notification: the camera live for the first seconds, then the event's recording with the box.
+- 🚪 **Answer the door.** A doorbell's alert and its page have **Respond**, which opens the Google Home app and its Quick Responses. A ring right after a person alert replaces that alert instead of buzzing twice.
 - 🔔 **Critical when it matters.** Alert rules for while you're away and overnight: a person in the yard or a door opening can come through as a **critical** alert, even on silent or in a Focus. The front (deliveries) stays time-sensitive. Alerts and package notes have **Snooze 5 min / 15 min / 1 hour**, **It's me**, and a one-tap reset.
 - 🤖 **AI that checks for you** (optional). "A courier leaves a box at the door." And when it's just rain on the lens, the alert quietly becomes "Probably a false alarm".
 - 🕒 **A camera timeline card.** The latest events across all your cameras, with an unread count and one-line AI captions.
 - 🗺️ **Who was where, at a glance.** A map card puts a bubble on a picture of your home wherever a camera just saw someone, playing that moment. Tap it for the recording.
-- 📶 **Streams that keep working.** A patched go2rtc that fixes dropped Nest streams, slow starts and Safari playback.
+- 📶 **Streams that keep working.** A patched go2rtc (1.10.0) that fixes dropped Nest streams, slow starts and Safari playback.
 - 🚦 **Careful with Google's stream limit.** Google allows only 10 camera commands a minute for your whole home (shared with Home Assistant's own Nest integration), and going over leaves cameras stuck. Best Nest Camera keeps under it: it uses 8, a camera that has to wait starts within about a minute instead of failing, and a camera already playing always stays live.
 - 🌳 **Ignores the tree in the wind.** Learns the spots on each outdoor camera that are always moving.
 - ⚡ **Set up in minutes.** It reads your cameras from Home Assistant's Google Nest integration: no config files.
 - 🔒 **Private.** Clips stay on your Home Assistant, behind its login. Nothing leaves unless you turn on an AI feature.
 
-<p align="center"><img src="docs/features.png" alt="More inside: the History tab with filters by camera, event and zone; the camera timeline with AI captions; the package watch notification; the security controls; alert rule presets; and the patched go2rtc for steady Nest streams" width="800"></p>
+<p align="center"><img src="docs/features.png" alt="More inside: the History tab with filters by camera, event and zone; the camera timeline with AI captions; the package watch notification; the security controls; alert rule presets; and the patched go2rtc 1.10.0 for steady Nest streams, kept under Google's 10 commands a minute" width="800"></p>
 
 <p align="center"><img src="docs/thumbnails.gif" alt="The camera timeline: each event's picture moves, zoomed in on what moved" width="395"> <img src="docs/motion-box.gif" alt="A doorbell recording playing with a yellow box following the delivery driver" width="395"></p>
 
