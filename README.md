@@ -33,9 +33,11 @@ streams that keep working, all inside Home Assistant.
 - ⚡ **Set up in minutes.** It reads your cameras from Home Assistant's Google Nest integration: no config files.
 - 🔒 **Private.** Clips stay on your Home Assistant, behind its login. Nothing leaves unless you turn on an AI feature.
 
+<p align="center"><img src="docs/timeline.gif" alt="The camera timeline card: the garage door opening, a delivery at the doorbell, a car driving past, two people walking a dog, a hooded delivery and the backyard with no one there, each with its moving picture, a one-line AI caption and a dot on the three you haven't seen" width="800"></p>
+
 <p align="center"><img src="docs/features.png" alt="More inside: the History tab with filters by camera, event and zone; the camera timeline with AI captions; the package watch notification; the security controls; alert rule presets; and the patched go2rtc 1.10.0 for steady Nest streams, kept under Google's 10 commands a minute" width="800"></p>
 
-<p align="center"><img src="docs/thumbnails.gif" alt="The camera timeline: each event's picture moves, zoomed in on what moved" width="395"> <img src="docs/motion-box.gif" alt="A doorbell recording playing with a yellow box following the delivery driver" width="395"></p>
+<p align="center"><img src="docs/motion-box.gif" alt="A doorbell recording playing with a yellow box following the delivery driver" width="480"></p>
 
 <p align="center"><img src="docs/map-card.gif" alt="The map card on a drawn floor plan: a new bubble at the front yard camera, the dimmed last-person bubble at the doorbell, and its recording playing with the yellow box" width="800"></p>
 
@@ -100,6 +102,7 @@ type: custom:best-nest-history-card
 ### The timeline card
 
 The latest events across all cameras, with a dot on new ones and **Mark as seen**. Tap an event to open it.
+Each picture moves, zoomed in on what moved (the animation near the top of this page is this card).
 
 ```yaml
 type: custom:best-nest-timeline-card
