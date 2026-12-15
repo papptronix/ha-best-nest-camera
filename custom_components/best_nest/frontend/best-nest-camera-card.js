@@ -357,8 +357,17 @@ if (!window.customCards.some((c) => c.type === "best-nest-camera-card")) {
   }
 
   const patch = (card) => {
-    if (!card.__bestnest || card.__camZoomLayer || !Object.prototype.hasOwnProperty.call(card, "requestFullscreen")) return;
-    card.requestFullscreen = () => { open(card); return Promise.resolve(); };
+    if (!card.__bestnest || card.__camZoomLayer) return;
+    // WebRTC Camera before 3.7.0 put its iPhone full screen on the card itself
+    if (Object.prototype.hasOwnProperty.call(card, "requestFullscreen")) {
+      card.requestFullscreen = () => { open(card); return Promise.resolve(); };
+    }
+    // 3.7.0 and later call the video's own full screen (the bare iOS player: no name, no LIVE, no ✕)
+    const v = card.video;
+    if (v && v.webkitEnterFullscreen && !v.__bnZoom) {
+      v.__bnZoom = 1;
+      v.webkitEnterFullscreen = () => open(card);
+    }
   };
 
   const setConfig = P.setConfig;
