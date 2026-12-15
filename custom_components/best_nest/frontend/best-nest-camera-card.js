@@ -315,10 +315,65 @@ if (!window.customCards.some((c) => c.type === "best-nest-camera-card")) {
     const v = c.__bestnest && c.video;
     if (!v || v.__bnPip) return;
     v.__bnPip = true;
-    v.addEventListener("enterpictureinpicture", keepPlaying);
+    v.addEventListener("enterpictureinpicture", () => { keepPlaying(); armHold(c); pipping.add(c); });
     v.addEventListener("leavepictureinpicture", stopPlaying);
-    v.addEventListener("webkitpresentationmodechanged", () => (inPip(c) ? keepPlaying() : stopPlaying()));
+    v.addEventListener("webkitpresentationmodechanged", () => {
+      if (inPip(c)) { keepPlaying(); armHold(c); pipping.add(c); } else { stopPlaying(); setTimeout(() => release(c), 0); }
+    });
+    v.addEventListener("leavepictureinpicture", () => setTimeout(() => release(c), 0));
   };
+  // A camera in picture in picture outlives its page (owner 2026-12-15: it went black on leaving the page, the app still
+  // open). Leaving a page takes its cards out of the document, and a video out of the document stops. So a card in
+  // picture in picture that is being taken out moves into a holder on the page (behind everything) and plays on there;
+  // back on its page it returns to its place (still in picture in picture); closing picture in picture with its page
+  // gone ends it like any card that leaves.
+  let pipHold = null;
+  const holder = () => {
+    if (!pipHold || !pipHold.isConnected) {
+      pipHold = document.createElement("div");
+      pipHold.id = "bn-pip-hold";
+      pipHold.style.cssText = "position:fixed;left:0;top:0;width:320px;height:180px;overflow:hidden;z-index:-1;pointer-events:none;";
+      document.body.appendChild(pipHold);
+    }
+    return pipHold;
+  };
+  const putBack = (c) => {
+    const h = c.__bnHeld;
+    if (!h || !h.parent || !h.parent.isConnected) return false;
+    c.__bnHeld = null;
+    h.parent.insertBefore(c, h.next && h.next.parentNode === h.parent ? h.next : null);
+    return true;
+  };
+  const release = (c) => {
+    if (!c.__bnHeld || inPip(c)) return;
+    if (!putBack(c)) { c.__bnHeld = null; c.remove(); }   // its page is gone: it leaves (and its stream stops)
+  };
+  const hold = (c) => {
+    if (c.__bnHeld || !document.body) return;
+    c.__bnHeld = { parent: c.parentNode, next: c.nextSibling };
+    holder().appendChild(c);   // straight back into the document: the video keeps playing
+    if (c.video && c.video.paused) { const p = c.video.play(); if (p && p.catch) p.catch(() => {}); }
+  };
+  // The card's own "taken out of the page" step reads its `background` flag first thing (custom elements fix their
+  // lifecycle steps when defined, so they can't be patched): while in picture in picture that read is the cue.
+  const armHold = (c) => {
+    if (c.__bnArmed) return;
+    c.__bnArmed = true;
+    let bg = c.background;
+    Object.defineProperty(c, "background", {
+      configurable: true,
+      get() { if (!this.isConnected && inPip(this)) hold(this); return bg; },
+      set(v) { bg = v; },
+    });
+  };
+  const pipping = new Set();
+  setInterval(() => {
+    pipping.forEach((c) => {
+      if (!inPip(c)) { pipping.delete(c); release(c); return; }
+      if (!c.isConnected) hold(c);   // taken out without the cue: catch it here
+      else if (c.__bnHeld) putBack(c);   // back on its page while still in picture in picture: home again
+    });
+  }, 1000);
   const renderUI1 = P.renderCustomUI;
   P.renderCustomUI = function () { const r = renderUI1.apply(this, arguments); try { watchPip(this); } catch (e) {} return r; };
 
