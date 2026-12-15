@@ -880,10 +880,15 @@ class BestNestHistoryCard extends HTMLElement {
     // had no camera chips): a chip opens that camera's timeline with live on top.
     const cams = [...new Set(order.concat(items.map((i) => i.s), this._cam ? [this._cam] : []))]
       .sort((a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99));
-    const groups = GROUP_ORDER.filter((g) => items.some((i) => i.group === g));
+    // A camera's own page (opened from that camera) has no camera row: another camera's timeline is picked from the
+    // page before (owner 2026-12-15: the row only swapped the camera on top). The History list keeps it. Its type and
+    // zone rows offer only what that camera has (not another camera's "Door 0").
+    const camPage = !!(this._cam && this._fromNav);
+    const own = camPage ? items.filter((i) => i.s === this._cam) : items;
+    const groups = GROUP_ORDER.filter((g) => own.some((i) => i.group === g));
     if (this._kind && !groups.includes(this._kind)) this._kind = null;
     const zorder = Object.keys(this.c.zones || {});
-    const zones = [...new Set(items.flatMap((i) => (i.zones.length ? i.zones : [NOZONE])))]
+    const zones = [...new Set(own.flatMap((i) => (i.zones.length ? i.zones : [NOZONE])))]
       .sort((a, b) => (a === NOZONE) - (b === NOZONE) || (zorder.indexOf(a) + 1 || 50) - (zorder.indexOf(b) + 1 || 50) || a.localeCompare(b));
     if (this._zone && !zones.includes(this._zone)) this._zone = null;
     const forCam = items.filter((i) => this._match(i, { cam: false }));
@@ -891,14 +896,14 @@ class BestNestHistoryCard extends HTMLElement {
     const forZone = items.filter((i) => this._match(i, { zone: false }));
     const chip = (attr, val, label, on, n) => `<button class="chip${on ? " on" : ""}${n === 0 ? " zero" : ""}" data-${attr}="${esc(val)}" aria-pressed="${on}">` +
       `${esc(label)}${n === undefined ? "" : `<span class="n">${n}</span>`}</button>`;
-    this.$cams.innerHTML = cams.length > 1 ? [chip("cam", "", "All cameras", !this._cam)]
+    this.$cams.innerHTML = !camPage && cams.length > 1 ? [chip("cam", "", "All cameras", !this._cam)]
       .concat(cams.map((s) => chip("cam", s, this._camName(s), this._cam === s, forCam.filter((i) => i.s === s).length))).join("") : "";
     this.$kinds.innerHTML = groups.length > 1 ? [chip("kind", "", "All events", !this._kind)]
       .concat(groups.map((g) => chip("kind", g, GROUP_LABEL[g], this._kind === g, forKind.filter((i) => i.group === g).length))).join("") : "";
     const inZone = (z) => forZone.filter((i) => this._inZone(i, z)).length;
     this.$zones.innerHTML = zones.length > 1 ? [chip("zone", "", "All zones", !this._zone)]
       .concat(zones.map((z) => chip("zone", z, this._zoneName(z), this._zone === z, inZone(z)))).join("") : "";
-    this.$filt.hidden = cams.length < 2 && groups.length < 2 && zones.length < 2;
+    this.$filt.hidden = (camPage || cams.length < 2) && groups.length < 2 && zones.length < 2;
     this.$sbtn.hidden = !this.c.ai;
     const rs = this.c.respond || {};
     const respond = !!(rs.url && this._cam && (rs.cameras || []).includes(this._cam));
