@@ -278,6 +278,50 @@ if (!window.customCards.some((c) => c.type === "best-nest-camera-card")) {
     P.onpcvideo = function () { const r = onpcvideo0.apply(this, arguments); if (this.pcState === WS_OPEN) { remember(false); this.__g2errs = 0; } return r; };
   }
 
+  // ---- Picture in picture plays on with the app in the background (iPhone) ----
+  // iOS lets a page keep playing in the background only while it plays sound: a muted camera in picture in picture
+  // froze as soon as the app went to the background (owner 2026-12-15). While a Best Nest camera is in picture in
+  // picture, a silent sound plays beside it. It starts from the tap on the picture-in-picture button (iOS plays sound
+  // only from a tap) and stops when the last one closes.
+  const inPip = (c) => !!(c.video && (document.pictureInPictureElement === c.video
+    || c.video.webkitPresentationMode === "picture-in-picture"));
+  let keepAlive = null;
+  const silence = () => {
+    const n = 8000, buf = new ArrayBuffer(44 + n), v = new DataView(buf);
+    const w = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+    w(0, "RIFF"); v.setUint32(4, 36 + n, true); w(8, "WAVE"); w(12, "fmt "); v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 8000, true); v.setUint32(28, 8000, true);
+    v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, "data"); v.setUint32(40, n, true);
+    new Uint8Array(buf, 44).fill(128);   // 1 s of silence, 8-bit mono
+    return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+  };
+  const keepPlaying = () => {
+    try {
+      if (!keepAlive) { keepAlive = new Audio(silence()); keepAlive.loop = true; keepAlive.setAttribute("playsinline", ""); }
+      const p = keepAlive.play(); if (p && p.catch) p.catch(() => {});
+    } catch (e) {}
+  };
+  const stopPlaying = () => {
+    setTimeout(() => { if (keepAlive && !bnCams().some(inPip)) keepAlive.pause(); }, 300);
+  };
+  const pipOf = (e) => {
+    const b = e.target && e.target.closest && e.target.closest(".pictureinpicture");
+    const cam = b && b.closest("webrtc-camera");
+    return cam && cam.__bestnest ? cam : null;
+  };
+  // the tap: start the sound inside it (only on the way into picture in picture)
+  document.addEventListener("click", (e) => { const c = pipOf(e); if (c && !inPip(c)) keepPlaying(); }, true);
+  const watchPip = (c) => {
+    const v = c.__bestnest && c.video;
+    if (!v || v.__bnPip) return;
+    v.__bnPip = true;
+    v.addEventListener("enterpictureinpicture", keepPlaying);
+    v.addEventListener("leavepictureinpicture", stopPlaying);
+    v.addEventListener("webkitpresentationmodechanged", () => (inPip(c) ? keepPlaying() : stopPlaying()));
+  };
+  const renderUI1 = P.renderCustomUI;
+  P.renderCustomUI = function () { const r = renderUI1.apply(this, arguments); try { watchPip(this); } catch (e) {} return r; };
+
   // ---- Back in the app (iPhone) ----
   // iOS freezes the app in the background and kills its connections, but the card still holds its dead peer
   // connection, and its own "visible again" connect does nothing while it holds one: the picture stayed on the
@@ -293,6 +337,7 @@ if (!window.customCards.some((c) => c.type === "best-nest-camera-card")) {
     w(document);
     return out;
   };
+  bnCams().forEach((c) => { try { watchPip(c); } catch (e) {} });   // cards drawn before this module loaded
   // The spinner shows from this moment (its 20 s window could have run out while the app was away)
   const spinNow = (c) => { c.__bnBack = Date.now(); try { (c.onhass || []).forEach((f) => f()); } catch (e) {} };
   const restart = (c) => {
@@ -310,8 +355,9 @@ if (!window.customCards.some((c) => c.type === "best-nest-camera-card")) {
     bnHiddenAt = 0;
     if (away < 5000) return;
     const back = Date.now();
-    bnCams().forEach(spinNow);
+    bnCams().filter((c) => !inPip(c)).forEach(spinNow);
     setTimeout(() => bnCams().forEach((c) => {
+      if (inPip(c)) return;   // picture in picture: it kept playing (restarting would close it)
       if ((c.connectTS || 0) >= back) return;   // it started over by itself
       const m = c.querySelector(".mode");
       if (m && m.innerText === "Loading..") return;   // its own new start is signing in: the guard below watches it
