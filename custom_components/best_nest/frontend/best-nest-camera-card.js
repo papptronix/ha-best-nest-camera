@@ -332,7 +332,7 @@ if (!window.customCards.some((c) => c.type === "best-nest-camera-card")) {
     if (!pipHold || !pipHold.isConnected) {
       pipHold = document.createElement("div");
       pipHold.id = "bn-pip-hold";
-      pipHold.style.cssText = "position:fixed;left:0;top:0;width:320px;height:180px;overflow:hidden;z-index:-1;pointer-events:none;";
+      pipHold.style.cssText = "position:fixed;left:0;top:0;width:320px;height:180px;overflow:hidden;z-index:-1;pointer-events:none;opacity:0.01;";
       document.body.appendChild(pipHold);
     }
     return pipHold;
