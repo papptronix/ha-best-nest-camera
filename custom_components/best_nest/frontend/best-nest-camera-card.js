@@ -278,6 +278,55 @@ if (!window.customCards.some((c) => c.type === "best-nest-camera-card")) {
     P.onpcvideo = function () { const r = onpcvideo0.apply(this, arguments); if (this.pcState === WS_OPEN) { remember(false); this.__g2errs = 0; } return r; };
   }
 
+  // ---- Back in the app (iPhone) ----
+  // iOS freezes the app in the background and kills its connections, but the card still holds its dead peer
+  // connection, and its own "visible again" connect does nothing while it holds one: the picture stayed on the
+  // snapshot (12-15, Front Yard: 3 minutes). Away 5 s or more: each Best Nest camera that hasn't started over by itself
+  // starts a fresh connection. A card whose stream-link sign-in never answered (sent on a socket that died) stays
+  // "Loading.." and refuses to connect again: after 6 s it is cleared and the card tries again.
+  const bnCams = () => {
+    const out = [];
+    const w = (root) => root.querySelectorAll("*").forEach((el) => {
+      if (el.tagName === "WEBRTC-CAMERA" && el.__bestnest && el.isConnected) out.push(el);
+      if (el.shadowRoot) w(el.shadowRoot);
+    });
+    w(document);
+    return out;
+  };
+  const restart = (c) => {
+    const m = c.querySelector(".mode");
+    if (m && m.innerText === "Loading..") m.innerText = "";
+    c.__bnLoading = 0;
+    try { c.ondisconnect(); } catch (e) {}
+    setTimeout(() => { if (c.isConnected) c.onconnect(); }, 100);
+  };
+  let bnHiddenAt = 0;
+  const backInApp = () => {
+    if (document.hidden) return;
+    const away = bnHiddenAt ? Date.now() - bnHiddenAt : 0;
+    bnHiddenAt = 0;
+    if (away < 5000) return;
+    const back = Date.now();
+    setTimeout(() => bnCams().forEach((c) => {
+      if ((c.connectTS || 0) >= back) return;   // it started over by itself
+      const m = c.querySelector(".mode");
+      if (m && m.innerText === "Loading..") return;   // its own new start is signing in: the guard below watches it
+      restart(c);
+    }), 400);
+  };
+  document.addEventListener("visibilitychange", () => { if (document.hidden) bnHiddenAt = Date.now(); else backInApp(); });
+  window.addEventListener("pagehide", () => { bnHiddenAt = Date.now(); });
+  window.addEventListener("pageshow", backInApp);
+  setInterval(() => {
+    if (document.hidden) return;
+    bnCams().forEach((c) => {
+      const m = c.querySelector(".mode");
+      if (!m || m.innerText !== "Loading..") { c.__bnLoading = 0; return; }
+      if (!c.__bnLoading) { c.__bnLoading = Date.now(); return; }
+      if (Date.now() - c.__bnLoading > 6000) restart(c);
+    });
+  }, 1000);
+
   if (Element.prototype.requestFullscreen) return; // real full screen exists here: the zoom layer is iPhone-only
 
   // .player: the snapshot behind the video is "cover" on the 16:9 card; here it must letterbox like the video (contain),
