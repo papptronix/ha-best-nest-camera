@@ -9,7 +9,7 @@
 # Files, in $BN_ROOT/<YYYY-MM-DD>/ (default /media/bestnest; Home Assistant serves /media behind its login as the
 # media source "local"):
 #   <HHMMSS>.<stream>.<kinds>.<zones>.<late s>.<length s>.<m1|m0>.jpg   thumbnail (always; every event shows)
-#   ... .mp4        the recording (720 high, H.264), missing if the camera didn't stream
+#   ... .mp4        the recording (720 high, H.264, with the camera's sound as AAC), missing if the camera didn't stream
 #   ... .nest.mp4   Nest's own clip of the moment (only cameras whose events carry a video: Nest doorbells)
 #   ... .webp       the moving thumbnail (preview.sh): the moment with the most movement as a 1.5 s loop, cropped to a
 #                   square that follows it; from Nest's clip when there is one; none when nothing moved
@@ -150,7 +150,8 @@ note
 day=$(date -d "@$t" +%F); dir="$ROOT/$day"; mkdir -p "$dir"
 raw=$(mktemp /tmp/histraw.XXXXXX)
 t0=$(date +%s); first=""
-curl -s -N -m $((MAX + 40)) -o "$raw" "$API/stream.mp4?src=$s" &
+# mp4=all: with the camera's sound (Nest sends Opus; the plain stream.mp4 carries AAC only, so it came without sound)
+curl -s -N -m $((MAX + 40)) -o "$raw" "$API/stream.mp4?src=$s&mp4=all" &
 pid=$!
 while kill -0 "$pid" 2>/dev/null; do
   sleep 1
@@ -171,7 +172,7 @@ kinds=$(awk '{ print $2 }' "$ev" | awk 'NF && !seen[$0]++' | tr '\n' ',' | sed '
 zones=$(awk '$3 != "-" && $3 != "" { print $3 }' "$ev" | awk '!seen[$0]++' | tr '\n' ',' | sed 's/,$//'); [ -z "$zones" ] && zones=$z
 out="$dir/.out.$s.$$.mp4"; jpg="$dir/.thumb.$s.$$.jpg"; prev="$dir/.prev.$s.$$.webp"; bxs="$dir/.bxs.$s.$$.svg"
 len=0; moving=m0
-if [ -s "$raw" ] && nice -n 10 ffmpeg -hide_banner -loglevel error -y -i "$raw" -an \
+if [ -s "$raw" ] && nice -n 10 ffmpeg -hide_banner -loglevel error -y -i "$raw" -c:a aac -b:a 48k -ac 1 \
      -vf "fps=15,scale=-2:720,format=yuv420p" -c:v libx264 -preset veryfast -crf 29 -g 30 -movflags +faststart \
      -f mp4 "$out" 2>/dev/null && [ -s "$out" ]; then
   len=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$out" 2>/dev/null | cut -d. -f1); len=${len:-0}
