@@ -2,7 +2,7 @@
 
 [![Release](https://img.shields.io/github/v/release/papptronix/ha-best-nest-camera?color=c8922a&label=release)](https://github.com/papptronix/ha-best-nest-camera/releases/latest)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.1%2B-41BDF5?logo=homeassistant&logoColor=white)](https://www.home-assistant.io/)
-[![HACS](https://img.shields.io/badge/HACS-Custom-41BDF5?logo=homeassistantcommunitystore&logoColor=white)](https://hacs.xyz/)
+[![HACS](https://img.shields.io/badge/HACS-Default-41BDF5?logo=homeassistantcommunitystore&logoColor=white)](https://my.home-assistant.io/redirect/hacs_repository/?owner=papptronix&repository=ha-best-nest-camera&category=integration)
 [![License: MIT](https://img.shields.io/github/license/papptronix/ha-best-nest-camera?color=c8922a)](LICENSE)
 
 [![hassfest](https://github.com/papptronix/ha-best-nest-camera/actions/workflows/hassfest.yml/badge.svg)](https://github.com/papptronix/ha-best-nest-camera/actions/workflows/hassfest.yml)
@@ -47,7 +47,7 @@ streams that keep working, all inside Home Assistant.
 
 Best Nest Camera has two parts that work together:
 
-- **The add-on** runs the cameras. It streams them through a patched [go2rtc](https://github.com/AlexxIT/go2rtc),
+- **The app** (an add-on before Home Assistant 2026.2) runs the cameras. It streams them through a patched [go2rtc](https://github.com/AlexxIT/go2rtc),
   and whenever a Nest camera reports an event it records that camera for 20-90 seconds. Events close together share
   one clip, like a Nest event session. Each clip gets a thumbnail, a moving preview and a track of where things moved.
 - **The integration** shows it all: a **Best Nest Camera** page in the sidebar, cards for your dashboards, alert actions,
@@ -57,24 +57,30 @@ No camera streams between events, so it doesn't use your internet or Google's st
 
 ## What you need
 
-- Home Assistant OS or Supervised (for the add-on), 2026.1 or later
+- Home Assistant OS or Supervised, 2026.1 or later (the app part needs the Supervisor; Home Assistant Container has no apps)
+- [HACS](https://hacs.xyz/) (built into Home Assistant 2026.11 and later as **Marketplace**)
 - The [Google Nest integration](https://www.home-assistant.io/integrations/nest/) set up with your cameras
 - Optional: an AI provider with an AI task (OpenAI, Anthropic, Google Gemini, Ollama...) for descriptions and captions
 
 ## Install (about 5 minutes)
 
-1. **Add the add-on.** [![Add the add-on repository](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fpapptronix%2Fha-best-nest-camera)
-   then install **Best Nest Camera** and start it. It finds your Nest cameras by itself.
-   (By hand: Settings → Add-ons → Add-on store → ⋮ → Repositories, add `https://github.com/papptronix/ha-best-nest-camera`.)
-2. **Get the integration.** ![Open in HACS: available once Best Nest Camera is in the HACS list](https://img.shields.io/badge/Open%20in%20HACS-after%20HACS%20review-lightgrey?logo=homeassistantcommunitystore&logoColor=white)
-   <!-- When the hacs/default PR is merged, replace the grey badge above with:
-   [![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=papptronix&repository=ha-best-nest-camera&category=integration)
-   or search for **Best Nest Camera** in HACS (Settings → Marketplace in Home Assistant 2026.11 and later). -->
-   The one-click HACS link turns on once Best Nest Camera is in the HACS list ([under review](https://github.com/hacs/default/pull/15605)). Until then, in HACS
-   (Settings → Marketplace in Home Assistant 2026.11 and later) add `https://github.com/papptronix/ha-best-nest-camera`
-   as a custom repository (Integration). Download **Best Nest Camera**, then restart Home Assistant.
-3. **Add it.** [![Add integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=best_nest)
-4. **Done.** Open **Best Nest Camera** in the sidebar. Clips appear as your cameras see things.
+Best Nest Camera comes in two parts from this one repository, and you need both: the **app** (called an add-on
+before Home Assistant 2026.2) from the app store, and the **integration** from HACS.
+
+1. **Install the app.** [![Add the repository to the app store](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fpapptronix%2Fha-best-nest-camera)
+   then open **Best Nest Camera** in the store, **Install** it and **Start** it. It finds your Nest cameras by itself.
+   By hand: Settings → Apps → App store (Settings → Add-ons → Add-on store before 2026.2) → ⋮ → Repositories, add
+   `https://github.com/papptronix/ha-best-nest-camera`, then find Best Nest Camera in the list.
+2. **Install the integration.** [![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=papptronix&repository=ha-best-nest-camera&category=integration)
+   then **Download**. By hand: open HACS (Settings → Marketplace in 2026.11 and later), search for
+   **Best Nest Camera** and download it. Best Nest Camera is in the HACS default list: no custom repository needed.
+3. **Restart Home Assistant** (Settings → System → the power button at the top right → Restart Home Assistant), so it loads the integration.
+4. **Add the integration.** [![Add integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=best_nest)
+   or Settings → Devices & services → Add integration → **Best Nest Camera**.
+5. **Done.** Open **Best Nest Camera** in the sidebar. Clips appear as your cameras see things.
+
+**Updates:** the app and the integration share one version number; update both together, the app from the app store
+and the integration from HACS (then restart Home Assistant).
 
 ---
 
@@ -306,13 +312,13 @@ with everything on it built from the data above (the map card does the same on a
 
 ---
 
-## Add-on options
+## App options
 
 | Option | Default | What it does |
 |---|---|---|
 | `record` | `away` | `away`: only while nobody's home (`zone.home` is 0). `always`, or `never`. Per camera: the integration's options (below) |
 | `keep_days` | 14 | Days of clips to keep (the oldest go first if the disk gets under 3 GB free) |
-| `go2rtc` | `auto` | `auto`: use a go2rtc that's already running (the go2rtc add-on, Frigate's), else start Best Nest Camera's own. Or `built_in` / `external` |
+| `go2rtc` | `auto` | `auto`: use a go2rtc that's already running (the go2rtc app, Frigate's), else start Best Nest Camera's own. Or `built_in` / `external` |
 | `go2rtc_config` | empty | Empty: Best Nest Camera writes go2rtc's config from your Google Nest integration. Or the path of your own config |
 | `cameras` | empty | Only if a camera isn't matched by name: `{device: <Nest device name>, stream: <go2rtc stream>}` |
 | `mask_cameras` | empty | Outdoor cameras whose always-moving spots (a tree in the wind) are learned and ignored |
@@ -327,7 +333,7 @@ with everything on it built from the data above (the map card does the same on a
 | Title | The page's name in the sidebar and at the top of the page (default "Best Nest Camera") |
 | AI task | For alert descriptions and timeline captions. The picture is sent to that AI provider |
 | Alert views | How many recent alerts keep their live view and recording (default 10) |
-| Record also while someone is home | Cameras whose events are recorded all the time, e.g. the outside ones. The others follow the add-on's `record` |
+| Record also while someone is home | Cameras whose events are recorded all the time, e.g. the outside ones. The others follow the app's `record` |
 | Never record | Cameras whose events are never recorded (alerts and live view still work) |
 | Camera tabs | The page's tabs (YAML), e.g. `- name: Outside` / `cameras: [front_yard, backyard]`. Empty: Cameras + Doorbell |
 
