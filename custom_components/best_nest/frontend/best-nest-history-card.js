@@ -155,6 +155,7 @@ class BestNestHistoryCard extends HTMLElement {
     window.removeEventListener("location-changed", this._onLoc);
     window.removeEventListener("popstate", this._onLoc);
     if (this._barRO) { this._barRO.disconnect(); this._barRO = null; }
+    if (this._swipeReset) this._swipeReset();
     this._hideLive();   // leaving the page stops the live stream (a handed-over card goes home)
     this._src = null;
     this._urlKey = null;  // coming back through a camera's history icon applies that camera again
@@ -247,6 +248,11 @@ class BestNestHistoryCard extends HTMLElement {
       /* Own frosted backgrounds: in a panel view HA makes --ha-card-background transparent. */
       .wrap { display: flex; flex-direction: column; max-width: 720px; margin: 0 auto; }
       :host([fill]) .wrap { height: calc(100dvh - var(--header-height, 56px) - 8px - env(safe-area-inset-bottom, 0px)); }
+      /* a swipe down to leave: the picture follows the finger, the rest fades */
+      .wrap.swipe { transform-origin: 50% 0; will-change: transform; }
+      .wrap.swipe > :not(.player) { opacity: calc(1 - var(--sw, 0) * 1.3); }
+      .wrap.swipe.settle { transition: transform .26s cubic-bezier(.2,.8,.2,1); }
+      .wrap.swipe.settle > :not(.player) { transition: opacity .26s; }
       /* the sidebar page: the card fills the page to the bottom edge; the list scrolls clear of the home bar */
       :host([page]) { display: block; }
       :host([page]) .wrap { height: var(--page-h, calc(100dvh - 8px)); }
@@ -478,7 +484,7 @@ class BestNestHistoryCard extends HTMLElement {
     r.getElementById("sx").addEventListener("click", () => this._endSearch());
     this.$sbox.addEventListener("submit", (e) => { e.preventDefault(); this.$sq.blur(); this._runSearch(this.$sq.value); });
     this._backVis();
-    this.$back.addEventListener("click", () => {
+    this._goBack = () => {
       // Opened straight at a camera (a notification, a link from outside): nothing in the app to go back to, so the
       // page's cameras. Else back; if that went nowhere (the first page after all), the page's cameras too.
       const cameras = () => {
@@ -489,7 +495,8 @@ class BestNestHistoryCard extends HTMLElement {
       const before = location.href;
       history.back();
       setTimeout(() => { if (location.href === before) cameras(); }, 400);
-    });
+    };
+    this.$back.addEventListener("click", this._goBack);
     this.$livebtn.addEventListener("click", () => { this._picked = false; this._render(); });
     this.$daybtn.addEventListener("click", (e) => { e.stopPropagation(); this._menu(this.$menu.hidden); });
     this.$menu.addEventListener("click", (e) => { const b = e.target.closest("[data-day]"); if (!b) return;
@@ -522,6 +529,7 @@ class BestNestHistoryCard extends HTMLElement {
     this.$video.addEventListener("play", () => this._boxLoop());
     this._ctlInit();
     this._ptrInit();
+    this._swipeInit();
     for (const ev of ["seeked", "timeupdate", "pause", "loadedmetadata"]) this.$video.addEventListener(ev, () => this._drawBox());
     window.addEventListener("resize", () => this._drawBox());
     this.$video.addEventListener("loadedmetadata", () =>
@@ -567,6 +575,70 @@ class BestNestHistoryCard extends HTMLElement {
     };
     list.addEventListener("touchend", end);
     list.addEventListener("touchcancel", end);
+  }
+
+  // ---------- swipe down to leave ----------
+  // On a camera's page, a swipe down that starts on the picture or on the buttons under it does what Back does: the page
+  // follows the finger, and let go far enough down (or flicked) the picture shrinks from there into its place among the
+  // cameras. Let go sooner, it springs back. The event list keeps its own pull to refresh. Only where there's a Back.
+  _swipeInit() {
+    const w = this.shadowRoot.querySelector(".wrap"), SLOP = 6, GO = 110;
+    let p = null, noClick = 0, timer = 0;
+    const set = (h) => {
+      const q = Math.min(1, h / 320);
+      w.style.transform = h ? `translateY(${(h * 0.9).toFixed(1)}px) scale(${(1 - 0.14 * q).toFixed(4)})` : "";
+      w.style.setProperty("--sw", String(q));
+    };
+    this._swipeReset = () => { clearTimeout(timer); p = null; this._leaving = false; w.classList.remove("swipe", "settle"); set(0); };
+    const settle = () => {
+      w.classList.add("settle"); set(0);
+      clearTimeout(timer); timer = setTimeout(this._swipeReset, 300);
+    };
+    const start = (e) => {
+      if (p && p.on) { p = null; settle(); return; }   // a second finger: not a swipe
+      p = null;
+      if (this._leaving || e.touches.length !== 1 || !this.c.page || this.$back.hidden || !this.$menu.hidden) return;
+      const t = e.touches[0];
+      // a clip's own controls (its scrubber) keep the finger while they show
+      if (!this.$video.hidden && !this._faded && this.$player.contains(e.target) && this._inControls(t.clientX, t.clientY)) return;
+      p = { x: t.clientX, y: t.clientY, h: 0, on: false, ly: t.clientY, lt: e.timeStamp, v: 0 };
+    };
+    const move = (e) => {
+      if (!p) return;
+      const t = e.touches[0], dx = t.clientX - p.x, dy = t.clientY - p.y;
+      if (!p.on) {
+        if (Math.hypot(dx, dy) < SLOP) return;
+        if (dy < Math.abs(dx) * 1.2) { p = null; return; }   // up or sideways
+        p.on = true;
+        clearTimeout(timer); w.classList.remove("settle"); w.classList.add("swipe");
+      }
+      e.preventDefault();   // (else the app would pull to reload)
+      const dt = e.timeStamp - p.lt;
+      if (dt > 0) { p.v = 0.6 * ((t.clientY - p.ly) / dt) + 0.4 * p.v; p.ly = t.clientY; p.lt = e.timeStamp; }
+      const h = Math.max(0, dy - SLOP);
+      if (h >= GO && p.h < GO) buzz("light");
+      p.h = h;
+      set(h);
+    };
+    const end = (e) => {
+      const g = p; p = null;
+      if (!g || !g.on) return;
+      noClick = Date.now() + 350;
+      const flick = g.v > 0.5 && g.h > 30 && e.timeStamp - g.lt < 100;
+      if (e.type === "touchcancel" || !(flick || (g.h >= GO && g.v > -0.3))) return settle();
+      // It stays where the finger left it until the page changes (disconnectedCallback puts it right for next time).
+      this._leaving = true;
+      clearTimeout(timer); timer = setTimeout(settle, 1500);
+      this._goBack();
+    };
+    for (const el of [this.$player, this.$back.parentElement]) {
+      el.addEventListener("touchstart", start, { passive: true });
+      el.addEventListener("touchmove", move, { passive: false });
+      el.addEventListener("touchend", end);
+      el.addEventListener("touchcancel", end);
+    }
+    // a swipe that began on a button or the picture isn't a tap on it
+    this.shadowRoot.addEventListener("click", (e) => { if (Date.now() < noClick) { e.stopPropagation(); e.preventDefault(); } }, true);
   }
 
   // ---------- our labels in step with the native video controls ----------

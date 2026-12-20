@@ -96,7 +96,7 @@ The **Best Nest Camera** page in the sidebar has your cameras and their history:
   the tab, with no second stream. A tab with one camera opens straight into it.
 - **History**: every camera's events, newest first ("Person · Front door", "3:06 PM · 17 sec"), from today back
   through the older days as you scroll. Tap one to play it with the yellow box. Filter by camera, by type (people,
-  doorbell, motion and sound, doors) or by zone, so passers-by on the street can be hidden. Pull the list down to load
+  doorbell, motion and sound, doors) or by zone, so passers-by on the street can be hidden. On a phone, swipe a camera's picture down to go back. Pull the list down to load
   clips recorded since you opened it.
 
 You can also put the history on any dashboard:
