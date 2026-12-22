@@ -33,6 +33,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import CONF_CARS, DOMAIN, EVENT_LOOK, EVENT_UPDATE, ROOT
+from .search import get_search
 
 _LOGGER = logging.getLogger(__name__)
 FILE_RE = re.compile(r"^(\d{2})(\d{2})(\d{2})\.([a-z0-9_]+)\.([a-z,]+)\.([A-Za-z0-9,-]+)\.(\d+)\.(\d+)\.(m[01])\.jpg$")
@@ -346,6 +347,8 @@ class Timeline:
             e.update(rec)
             e["k"] = sorted(set(e["k"]) | set(kinds.split(",")))
             self._changed()
+            if e.get("c"):
+                self.hass.async_create_task(get_search(self.hass).told([e]))
             if self.ai_task and not e.get("c") and not e.get("look") and CAPTION_KINDS & set(e["k"]):
                 self._caption_rec(e)
             return
@@ -402,5 +405,6 @@ class Timeline:
             out = [ln for ln in out.strip().splitlines() if ln.strip()][-1]
             entry["c"] = out.strip().strip('"')[:160]
             self._changed()
+            await get_search(self.hass).told([entry])   # kept with the recording, also after the entry has gone
             self.hass.bus.async_fire("bestnest_timeline_caption", {"look": entry.get("look"), "b": entry.get("b"),
                                                                    "caption": entry["c"]})

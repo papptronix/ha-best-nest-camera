@@ -12,6 +12,7 @@ import asyncio
 import logging
 import os
 import re
+from datetime import timedelta
 from typing import Any
 
 import voluptuous as vol
@@ -19,6 +20,7 @@ import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
 from .const import CONF_AI_TASK, DOMAIN, ROOT
 
@@ -28,6 +30,7 @@ FILE_RE = re.compile(r"^(\d{2})(\d{2})(\d{2})\.([a-z0-9_]+)\.([a-z,]+)\.([A-Za-z
 PER_CALL = 10       # pictures in one caption call
 AT_ONCE = 4         # caption calls running together
 MOST = 400          # events looked at in one search (the newest)
+KEEP_DAYS = 60      # descriptions older than this go (recordings are kept for less)
 CAPTION_PROMPT = (
     "These are stills from home security camera events, one per event. For each picture, write one short factual "
     "line (at most 20 words) on what can be seen: people (what they wear, carry or do), vehicles (colour, type), "
@@ -76,6 +79,28 @@ class Search:
         self.captions: dict[str, str] | None = None
         self.lock = asyncio.Lock()
 
+    async def _load(self) -> dict[str, str]:
+        if self.captions is None:
+            stored = (await self.store.async_load()) or {}
+            if self.captions is None:   # nobody else loaded it meanwhile
+                self.captions = stored
+        return self.captions
+
+    async def told(self, entries: list[dict[str, Any]]) -> dict[str, str]:
+        """Every description there is, by 'day/recording': those of searches, and the timeline's (0.13.18), which only
+        lived as long as their timeline entry. New ones are kept."""
+        captions = await self._load()
+        new = {f"{e['d']}/{e['b']}": e["c"] for e in entries if e.get("c") and e.get("d") and e.get("b")}
+        new = {k: v for k, v in new.items() if v not in captions.get(k, "")}
+        if new:
+            for k, v in new.items():
+                captions[k] = f"{v} · {captions[k]}"[:400] if captions.get(k) else v
+            oldest = (dt_util.now() - timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%d")
+            for k in [k for k in captions if k[:10] < oldest]:
+                del captions[k]
+            self.store.async_delay_save(lambda: self.captions, 10)
+        return captions
+
     async def _ask(self, ai: str, task: str, prompt: str, structure: dict, attach: list | None = None) -> dict | None:
         data = {"task_name": task, "entity_id": ai, "instructions": prompt, "structure": structure}
         if attach:
@@ -105,8 +130,7 @@ class Search:
         if not ai:
             return {"error": "no_ai"}
         async with self.lock:   # two searches at once would caption the same pictures twice
-            if self.captions is None:
-                self.captions = (await self.store.async_load()) or {}
+            await self._load()
             events = await self.hass.async_add_executor_job(_events, folder, camera)
             total = len(events)
             events = events[:MOST]
@@ -146,6 +170,19 @@ class Search:
         return {"matches": out, "searched": len(events), "total": total, "captioned": len(todo)}
 
 
+def get_search(hass: HomeAssistant) -> Search:
+    data = hass.data.setdefault(DOMAIN, {})
+    return data.get("search") or data.setdefault("search", Search(hass))
+
+
+@websocket_api.websocket_command({vol.Required("type"): "best_nest/captions"})
+@websocket_api.async_response
+async def ws_captions(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """The descriptions the AI has written so far, for cards that search or show recordings. Asks the AI nothing."""
+    timeline = hass.data.get(DOMAIN, {}).get("timeline")
+    connection.send_result(msg["id"], {"captions": await get_search(hass).told(timeline.entries if timeline else [])})
+
+
 @websocket_api.websocket_command({
     vol.Required("type"): "best_nest/search",
     vol.Required("query"): vol.All(str, vol.Length(min=1, max=200)),
@@ -155,6 +192,6 @@ class Search:
 async def ws_search(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
     from . import _folder, _names   # (circular at import time)
     data = hass.data.setdefault(DOMAIN, {})
-    search = data.get("search") or data.setdefault("search", Search(hass))
+    search = get_search(hass)
     names = _names(data.get("cameras", {}))
     connection.send_result(msg["id"], await search.run(_folder(hass), msg["query"].strip(), msg.get("camera"), names))

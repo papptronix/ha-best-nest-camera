@@ -28,7 +28,7 @@ from .const import (CARD, CONF_AI_TASK, CONF_REC_ALWAYS, CONF_REC_NEVER, CONF_RU
                     DEFAULT_TITLE, DOMAIN, PANEL_URL, ROOT, URL_BASE)
 from .alerts import async_setup_alerts, async_setup_picture, async_setup_tools
 from .rules import RESPOND_URL, Security, async_setup_rule_services, validate
-from .search import ws_search
+from .search import ws_captions, ws_search
 from .timeline import Timeline
 from .watches import Watches
 
@@ -50,6 +50,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         websocket_api.async_register_command(hass, ws_config)
         websocket_api.async_register_command(hass, ws_seen)
         websocket_api.async_register_command(hass, ws_search)
+        websocket_api.async_register_command(hass, ws_captions)
         data["frontend"] = True
     files = await hass.async_add_executor_job(_read, _folder(hass))
     data["cameras"], data["devices"] = files["cameras"], files["devices"]
