@@ -119,6 +119,8 @@ function title(it) {
   return PRIORITY.filter((k) => it.kinds.includes(k)).slice(0, 2).map((k) => name[k]).join(" · ");
 }
 
+const SIDE_BAR = 72, SIDE_LIST = 240;   // px kept for the buttons under a picture that stands beside the events, and for the events (_side)
+
 class BestNestHistoryCard extends HTMLElement {
   setConfig(c) {
     this._own = { ...c };   // what the dashboard set; the rest comes from the integration
@@ -133,6 +135,7 @@ class BestNestHistoryCard extends HTMLElement {
         if (!this.isConnected) return;
         const top = Math.max(0, this.getBoundingClientRect().top + (window.scrollY || 0));
         this.style.setProperty("--page-h", `${Math.round(window.innerHeight - top)}px`);
+        this._side();
       };
       window.addEventListener("resize", this._fit);
       requestAnimationFrame(this._fit);
@@ -202,15 +205,31 @@ class BestNestHistoryCard extends HTMLElement {
   // The bar's width changes (rotate, panel resize, fonts loading): refit Respond.
   _watchBar() {
     if (!this.$resp || this._barRO || !window.ResizeObserver) return;
-    this._barRO = new ResizeObserver(() => this._fitBar()); this._barRO.observe(this.$resp.parentElement);
+    this._barRO = new ResizeObserver(() => { this._side(); this._fitBar(); }); this._barRO.observe(this.$resp.parentElement); this._barRO.observe(this);   // (the page gets wider without the window: Home Assistant's sidebar folds away)
   }
 
   // "Respond" shows just its icon when the bar has no room for its word.
+  // A tall picture (a doorbell) on a page that is wide for its height (an unfolded phone or a tablet held sideways, any
+  // phone on its side) stands beside the events instead of over them, and takes the height there is (owner 2026-12-26,
+  // unfolded and sideways: "still too small, it should be bigger"). Only where it gets larger that way, and on a camera's
+  // own page: among all cameras' events the page would turn over with each one that is opened.
+  _side() {
+    const w = this.$wrap;
+    if (!w) return;
+    const page = parseFloat(this.style.getPropertyValue("--page-h")) || window.innerHeight, over = window.innerHeight > 500 ? Math.max(page * .5, Math.min(page * .56, page - 320)) : window.innerHeight * .36;
+    const tall = Math.floor(Math.min(page - 8 - SIDE_BAR, (this.clientWidth - 12 - SIDE_LIST) * 4 / 3));
+    const on = this.hasAttribute("page") && !!this._cam && !this.$player.hidden && this.$frame.classList.contains("portrait") && tall > over * 1.08;
+    if (on) w.style.setProperty("--tall", `${tall}px`);
+    if (w.classList.contains("side") !== on) { w.classList.toggle("side", on); this._fitBar(); }
+  }
+
   _fitBar() {
     const bar = this.$resp && this.$resp.parentElement;
     if (!bar) return;
     bar.classList.remove("tight");
-    if (!this.$resp.hidden && bar.scrollWidth > bar.clientWidth + 1) bar.classList.add("tight");
+    // (under a picture that stands beside the events the bar is as wide as it needs to be: no wider than the picture, if that can be)
+    const side = this.$wrap.classList.contains("side"), room = side ? parseFloat(this.$wrap.style.getPropertyValue("--tall")) * .75 + 12 : bar.clientWidth;
+    if (!this.$resp.hidden && (side ? bar.offsetWidth : bar.scrollWidth) > room + 1) bar.classList.add("tight");
   }
 
   _openPending() {
@@ -282,8 +301,22 @@ class BestNestHistoryCard extends HTMLElement {
       @media (min-height: 501px) {
         :host([page]) .frame.portrait { --ph: var(--page-h, 100dvh);
           max-height: max(calc(var(--ph) * .5), min(calc(var(--ph) * .56), calc(var(--ph) - 320px))); }
-        :host([page]) .wrap:has(> .sbox:not([hidden])) .frame.portrait { max-height: 36vh; }
+        :host([page]) .wrap:not(.side):has(> .sbox:not([hidden])) .frame.portrait { max-height: 36vh; }
       }
+      /* a wide picture too, where the page is wide enough for more than that height: up to the page's own width */
+      @media (min-height: 501px) { :host([page]) .frame:not(.portrait) { max-height: max(36vh, min(calc(var(--page-h, 100dvh) * .5), calc(var(--page-h, 100dvh) - 320px))); } }
+      /* the tall picture beside the events (_side): it and its buttons on the left, the search and the events on the right */
+      .wrap.side { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); max-width: 1180px; }
+      .wrap.side > * { grid-column: 2; }
+      .wrap.side > .player, .wrap.side > .bar { grid-column: 1; grid-row: 1 / 4; align-self: start; }
+      .wrap.side > .player { padding: 8px 0 0 12px; }
+      :host([page]) .wrap.side .frame.portrait { height: var(--tall); width: calc(var(--tall) * .75); max-height: none; }
+      :host([page]) .wrap.side > .bar { margin-top: calc(var(--tall) + 8px); padding: 12px 0 0 12px; box-shadow: none; box-sizing: border-box;
+        min-width: calc(var(--tall) * .75 + 12px); gap: 7px; } /* (a little wider than a small picture, before its buttons are squeezed) */
+      .wrap.side .round { flex: none; } .wrap.side .daybtn { padding: 0 15px 0 12px; gap: 8px; }
+      .wrap.side .t1, .wrap.side .t2 { white-space: normal; } /* (a narrow list: in two lines, not cut short) */
+      .wrap.side .menu { top: auto; bottom: 52px; transform-origin: 24px 100%; }
+      :host([page]) .wrap.side > .list { padding-top: 8px; }
       :host([page]) .player::before { display: none; }
       :host([page]) .bar { padding-bottom: 12px; box-shadow: inset 0 -.5px 0 rgba(127,127,127,.3); }
       :host([page]) .list { padding-top: 10px; }
@@ -481,7 +514,7 @@ class BestNestHistoryCard extends HTMLElement {
     Object.assign(this, { $player: $("player"), $frame: $("frame"), $video: $("video"), $box: $("mbox"), $still: $("still"), $play: $("play"),
       $pill: $("pill"), $daybtn: $("daybtn"), $daylabel: $("daylabel"), $menu: $("daymenu"), $filt: $("filt"),
       $filters: $("filters"), $cams: $("cams"), $kinds: $("kinds"), $zones: $("zones"), $list: $("list"),
-      $back: $("back"), $livebtn: $("livebtn"), $sbtn: $("sbtn"), $sbox: $("sbox"), $sq: $("sq"), $resp: $("resp") });
+      $wrap: r.querySelector(".wrap"), $back: $("back"), $livebtn: $("livebtn"), $sbtn: $("sbtn"), $sbox: $("sbox"), $sq: $("sq"), $resp: $("resp") });
     this._watchBar();
     // The AI search (owner 2026-12-08): what you ask for, among the camera picked's events (or every camera's), the
     // filters left aside
@@ -540,8 +573,7 @@ class BestNestHistoryCard extends HTMLElement {
     this._swipeInit();
     for (const ev of ["seeked", "timeupdate", "pause", "loadedmetadata"]) this.$video.addEventListener(ev, () => this._drawBox());
     window.addEventListener("resize", () => this._drawBox());
-    this.$video.addEventListener("loadedmetadata", () =>
-      this.$frame.classList.toggle("portrait", this.$video.videoHeight > this.$video.videoWidth));
+    this.$video.addEventListener("loadedmetadata", () => { this.$frame.classList.toggle("portrait", this.$video.videoHeight > this.$video.videoWidth); this._side(); });
   }
 
   // ---------- pull to refresh ----------
@@ -989,6 +1021,7 @@ class BestNestHistoryCard extends HTMLElement {
     const respond = !!(rs.url && this._cam && (rs.cameras || []).includes(this._cam));
     this.$resp.hidden = !respond;
     if (respond && this.$resp.getAttribute("href") !== rs.url) this.$resp.setAttribute("href", rs.url);
+    this._side();
     this._fitBar();
     if (this.$filt.hidden) this.$filters.hidden = true;
     else if (this._openFilters) this.$filters.hidden = false;
@@ -1134,7 +1167,7 @@ class BestNestHistoryCard extends HTMLElement {
     for (const r of this.$list.querySelectorAll(".row")) r.classList.toggle("sel", r.dataset.b === i.base);
     this.$video.pause(); this.$video.removeAttribute("src"); this.$video.load(); this.$video.hidden = true;
     this._track = null; this.$box.hidden = true;
-    const tall = () => this.$frame.classList.toggle("portrait", /doorbell/.test(i.s));   // doorbells are tall (3:4)
+    const tall = () => { this.$frame.classList.toggle("portrait", /doorbell/.test(i.s)); this._side(); };   // doorbells are tall (3:4)
     if (shown) this._sized(tall); else tall();
     this.$pill.textContent = `${timeOf(i.t)} · ${this._camName(i.s)}`;
     this.$play.hidden = !(i.mp4 || i.nest);
@@ -1281,6 +1314,7 @@ class BestNestHistoryCard extends HTMLElement {
     this.$still.hidden = true; this.$play.hidden = true; this.$box.hidden = true;
     this.$player.hidden = false;
     this.$frame.classList.toggle("portrait", /doorbell/.test(s));
+    this._side();
     this.$pill.textContent = "";
     this._glow(this._snapUrl(s));
     let el;
