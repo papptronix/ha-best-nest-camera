@@ -276,6 +276,14 @@ class BestNestHistoryCard extends HTMLElement {
       /* a camera's page, as the Nest app's (owner 2026-12-08): the picture (inset, rounded: not edge to edge, owner), the
          day and buttons below it apart from it, and one plain colour from there down (no glow) */
       :host([page]) .frame { max-height: 36vh; }
+      /* a tall picture (a doorbell) at that height was a narrow strip, half the page's width (owner 2026-12-26: "too
+         small"): it gets about half the page, up to 56 % where more than two events still show under it. Not on a phone
+         held sideways, and not while the AI search is open (its field stays above the keyboard, its answers get the room). */
+      @media (min-height: 501px) {
+        :host([page]) .frame.portrait { --ph: var(--page-h, 100dvh);
+          max-height: max(calc(var(--ph) * .5), min(calc(var(--ph) * .56), calc(var(--ph) - 320px))); }
+        :host([page]) .wrap:has(> .sbox:not([hidden])) .frame.portrait { max-height: 36vh; }
+      }
       :host([page]) .player::before { display: none; }
       :host([page]) .bar { padding-bottom: 12px; box-shadow: inset 0 -.5px 0 rgba(127,127,127,.3); }
       :host([page]) .list { padding-top: 10px; }
@@ -478,7 +486,7 @@ class BestNestHistoryCard extends HTMLElement {
     // The AI search (owner 2026-12-08): what you ask for, among the camera picked's events (or every camera's), the
     // filters left aside
     this.$sbtn.addEventListener("click", () => {
-      if (this.$sbox.hidden) { this.$sbox.hidden = false; this.$sbtn.classList.add("on"); this.$sq.focus(); }
+      if (this.$sbox.hidden) { this._sized(() => { this.$sbox.hidden = false; }); this.$sbtn.classList.add("on"); this.$sq.focus(); }
       else this._endSearch();
     });
     r.getElementById("sx").addEventListener("click", () => this._endSearch());
@@ -893,7 +901,7 @@ class BestNestHistoryCard extends HTMLElement {
   _endSearch() {
     if (!this._search && this.$sbox.hidden) return;
     this._search = null;
-    this.$sbox.hidden = true; this.$sq.value = ""; this.$sbtn.classList.remove("on");
+    this._sized(() => { this.$sbox.hidden = true; }); this.$sq.value = ""; this.$sbtn.classList.remove("on");
     if (this._root) this._render();
   }
 
@@ -1117,6 +1125,7 @@ class BestNestHistoryCard extends HTMLElement {
   // ---------- the player ----------
   // Shows an event's picture with a Play button (the newest event when the page opens).
   async _cue(i) {
+    const shown = !this.$player.hidden;
     this._hideLive();
     this._sel = i.base;
     this._cur = i;
@@ -1125,7 +1134,8 @@ class BestNestHistoryCard extends HTMLElement {
     for (const r of this.$list.querySelectorAll(".row")) r.classList.toggle("sel", r.dataset.b === i.base);
     this.$video.pause(); this.$video.removeAttribute("src"); this.$video.load(); this.$video.hidden = true;
     this._track = null; this.$box.hidden = true;
-    this.$frame.classList.toggle("portrait", /doorbell/.test(i.s));   // doorbells are tall (3:4)
+    const tall = () => this.$frame.classList.toggle("portrait", /doorbell/.test(i.s));   // doorbells are tall (3:4)
+    if (shown) this._sized(tall); else tall();
     this.$pill.textContent = `${timeOf(i.t)} · ${this._camName(i.s)}`;
     this.$play.hidden = !(i.mp4 || i.nest);
     if (this.$livebtn) this.$livebtn.hidden = !(this._cam && this._canLive(this._cam));
@@ -1136,6 +1146,13 @@ class BestNestHistoryCard extends HTMLElement {
       const url = await this._sign(i.day, i.jpg).catch(() => "");
       if (url && this._cur === i) { this.$still.src = url; this._glow(url); }
     }
+  }
+
+  // A change that gives the picture another size: it grows or shrinks into it, and the list goes along.
+  _sized(change) {
+    const from = calm() ? null : this.$frame.getBoundingClientRect();
+    change();
+    if (from) resize(this.$frame, from, this.$frame.getBoundingClientRect());
   }
 
   // The glow behind the player: the picture it shows (the camera's latest, or the event's).
