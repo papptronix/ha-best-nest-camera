@@ -6,9 +6,12 @@ Package at the door (settings `package`: {camera, door?, notify, url?, every?}):
 - someone at that camera (a doorbell's person or ring event): the AI looks at Nest's own picture of the event and says
   whether it looks like a delivery; if so, 90 s later (the courier gone) one quick look at the porch: a package there
   -> binary_sensor.bestnest_package_at_the_door on and a quiet notification with the picture;
-- `every` (minutes, 0 = never): while nobody is home and the sun is up, a look this often as well. Nest does not report
-  everyone (a courier behind a large box was nobody to it): what came is then found by the look, with the time of the look
-  before as the earliest it can have come;
+- `every` (minutes, 0 = never): while nobody is home the porch is never left unseen for longer than this by daylight, and
+  for `every_night` after dark. Nest does not report everyone (a courier behind a large box was nobody to it): what came
+  is then found by the look, with the time of the look before as the earliest it can have come. Counted from the last look
+  that was answered for, so it also catches up by itself: right after Home Assistant or the internet was away, and after a
+  look that failed;
+- a look on which nothing changed is found out here (compare.py) and costs no question to the AI;
 - while one is there: the next person at the door, or the `door` (a lock's binary sensor, on = unlocked, or a lock)
   opening, gets another look 90 s later; gone -> off (and if the door wasn't opened, "Package picked up");
 - 30 minutes after sunset, still there -> a reminder.
@@ -36,6 +39,7 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from .compare import SAME, differs
 from .const import CONF_AI_TASK, DOMAIN, EVENT_LOOK, ROOT
 
 _LOGGER = logging.getLogger(__name__)
@@ -65,6 +69,8 @@ PORCH_PAIR = ("Two pictures of the same front porch from the same doorbell camer
               "there is none.")
 _COUNT = {"selector": {"number": {"min": 0, "max": 20, "mode": "box"}}, "required": True}
 PAIR_STRUCTURE = {"packages": _COUNT, "new": _COUNT, "what": {"selector": {"text": {}}}}
+TICK = timedelta(minutes=5)   # how often it is asked whether a look is due
+RETRY = 600             # s: a look that failed is tried again after this, then after twice as long, ...
 KNOWN_FOR = 18 * 3600   # s: a look before this one older than that says nothing about when a package came
 PORCH_STRUCTURE = {"package": {"selector": {"boolean": {}}, "required": True}, "what": {"selector": {"text": {}}}}
 GARAGE_STRUCTURE = {"message": {"selector": {"text": {}}, "required": True}, "person_inside": {"selector": {"boolean": {}}}}
@@ -115,7 +121,10 @@ class Watches:
         self.gar = settings.get("garage") or {}
         self.store: Store[dict[str, Any]] = Store(hass, 1, "best_nest.watches")
         self.package: dict[str, Any] = {}          # {on, seen_at (the newest), what (the newest), since (the first)}
-        self.base: str | None = None              # the porch as it was last answered for: the look the next is held against
+        self.base: str | None = None              # the porch as the AI last answered for it: the look the next is held against
+        self.near: str | None = None              # the newest look known to show the same as that one
+        self.looked: float = 0                    # when that was
+        self._failed, self._tried = 0, 0.0        # looks that failed since, and when the last one was tried
         self.look_file: dict[str, str] = {}       # watch -> its latest look file
         self.snoozed: dict[str, float] = {}       # watch -> its notes muted until (epoch)
         self._lock = asyncio.Lock()
@@ -132,6 +141,7 @@ class Watches:
         self.package, self.look_file = d.get("package", {}), d.get("looks", {})
         self.snoozed = d.get("snoozed", {})
         self.base = d.get("base") or self.look_file.get("package")
+        self.near, self.looked = d.get("near") or self.base, d.get("looked", 0)
         hass = self.hass
         self._unsubs.append(hass.bus.async_listen("mobile_app_notification_action", self._on_snooze))
         if self.pkg.get("camera"):
@@ -140,7 +150,7 @@ class Watches:
                 self._unsubs.append(async_track_state_change_event(hass, [self.pkg["door"]], self._on_front_door))
             self._unsubs.append(async_track_sunset(hass, self._on_dusk, timedelta(minutes=30)))
             if self.pkg.get("every"):
-                self._unsubs.append(async_track_time_interval(hass, self._on_time, timedelta(minutes=self.pkg["every"])))
+                self._unsubs.append(async_track_time_interval(hass, self._on_time, TICK))
         if self.gar.get("door") and self.gar.get("camera"):
             people = self.gar.get("people") or [s.entity_id for s in hass.states.async_all("person")]
             self._unsubs.append(async_track_state_change_event(hass, people, self._on_person))
@@ -156,7 +166,7 @@ class Watches:
 
     def _changed(self) -> None:
         self.store.async_delay_save(lambda: {"package": self.package, "looks": self.look_file, "snoozed": self.snoozed,
-                                             "base": self.base}, 2)
+                                             "base": self.base, "near": self.near, "looked": self.looked}, 2)
         for fn in list(self._listeners):
             fn()
 
@@ -184,9 +194,8 @@ class Watches:
         d = (resp or {}).get("data") if isinstance(resp, dict) else None
         return d if isinstance(d, dict) else None
 
-    async def _look(self, watch: str, stream: str, task: str, prompt: str, structure: dict, before: str = "") -> dict | None:
-        """A 3-second look of the camera now (the whole picture, a yellow box on what moved) and the AI's answer.
-        before: an earlier look's file, shown to the AI first."""
+    async def _take(self, watch: str, stream: str) -> str | None:
+        """A 3-second look of the camera now (the whole picture, a yellow box on what moved): its file."""
         name = "aw" + secrets.token_hex(8)
         fut: asyncio.Future = self.hass.loop.create_future()
 
@@ -207,8 +216,19 @@ class Watches:
             return None
         self.look_file[watch] = f"{name}.webp"
         self._changed()
-        return await self._ask(task, prompt, structure, [f"media-source://media_source/local/{ROOT}/.looks/{f}"
-                                                         for f in (before, f"{name}.webp") if f], "image/webp")
+        return f"{name}.webp"
+
+    async def _look(self, watch: str, stream: str, task: str, prompt: str, structure: dict) -> dict | None:
+        """A look of the camera now, and the AI's answer."""
+        name = await self._take(watch, stream)
+        return await self._ask_looks(task, prompt, structure, name) if name else None
+
+    async def _ask_looks(self, task: str, prompt: str, structure: dict, *looks: str) -> dict | None:
+        return await self._ask(task, prompt, structure, [f"media-source://media_source/local/{ROOT}/.looks/{f}" for f in looks],
+                               "image/webp")
+
+    def _path(self, look: str) -> str:
+        return os.path.join(self.hass.config.media_dirs.get("local") or "/media", ROOT, ".looks", look)
 
     async def _note(self, cfg: dict, title: str, message: str, picture: str, level: str, tag: str) -> None:
         watch = "package" if cfg is self.pkg else "garage"
@@ -264,8 +284,14 @@ class Watches:
 
     @callback
     def _on_time(self, *_: Any) -> None:
-        """Every so often while nobody is home, by daylight: what came without Nest saying a word."""
-        if self._away() and self.hass.states.is_state("sun.sun", "above_horizon") and not self._lock.locked():
+        """While nobody is home the porch is looked at when it was not for a while: what came without Nest saying a word."""
+        if self._lock.locked() or not self._away():
+            return
+        night = not self.hass.states.is_state("sun.sun", "above_horizon")
+        every, now = 60 * (self.pkg.get("every_night", 120) if night else self.pkg["every"]), time.time()
+        # (after a look that failed: soon again, and less and less often, but never less often than the looks themselves)
+        due = self._tried + min(every, RETRY * 2 ** (self._failed - 1)) if self._failed else self.looked + every
+        if every and now >= due:
             self.hass.async_create_background_task(self._later("time", 0), "best_nest package watch")
 
     async def _person(self, what: str, at: float) -> None:
@@ -300,32 +326,55 @@ class Watches:
 
     async def _porch(self) -> dict | None:
         """The porch now: {there, new, what, after (when it was last looked at: what is new came since)}; None: no answer."""
-        stream, before, taken = self.pkg["camera"], self.base, None
-        if before:
-            path = os.path.join(self.hass.config.media_dirs.get("local") or "/media", ROOT, ".looks", before)
+        def taken_at(look: str | None) -> float | None:
             try:
-                taken = await self.hass.async_add_executor_job(os.path.getmtime, path)
+                return os.path.getmtime(self._path(look)) if look else None
             except OSError:   # (looks are kept two weeks)
-                before = None
-        if before:
-            d = await self._look("package", stream, "Package check", PORCH_PAIR.format(before=_day(taken), when=_clock()),
-                                 PAIR_STRUCTURE, before)
+                return None
+        self._tried = time.time()
+        self._failed += 1   # (until it is answered for)
+        run = self.hass.async_add_executor_job
+        near, before = self.near, self.base
+        seen, taken = await run(taken_at, near), await run(taken_at, before)
+        after = max((t for t in (seen, taken, self.looked) if t), default=None)
+        name = await self._take("package", self.pkg["camera"])
+        if not name:
+            return None   # (the next look is held against the same pictures: nothing is missed)
+        change = await run(differs, self._path(near), self._path(name)) if seen else None
+        if change is not None and change < SAME:
+            _LOGGER.debug("Best Nest Camera package watch: nothing changed (%.2f)", change)
+            # The AI goes on being shown the last look it answered for: should this have been wrong, it still finds out.
+            self.near, self.looked, self._failed = name, time.time(), 0
+            self._changed()
+            if near != before:   # (one of many that show the same: not kept)
+                await run(self._forget, near)
+            return {"there": bool(self.package.get("on")), "new": False, "what": self.package.get("what") or "", "after": after}
+        if taken:
+            d = await self._ask_looks("Package check", PORCH_PAIR.format(before=_day(taken), when=_clock()), PAIR_STRUCTURE,
+                                      before, name)
         else:
-            d = await self._look("package", stream, "Package check", PORCH.format(when=_clock()), PORCH_STRUCTURE)
+            d = await self._ask_looks("Package check", PORCH.format(when=_clock()), PORCH_STRUCTURE, name)
         if not d:
-            return None   # (the next look is held against the same picture: nothing is missed)
+            return None
 
         def count(k: str) -> int:
             try:
                 return int(float(d.get(k) or 0))
             except (TypeError, ValueError):
                 return 0
-        there = count("packages") > 0 if before else str(d.get("package")).lower() == "true"
-        self.base = self.look_file.get("package")
+        there = count("packages") > 0 if taken else str(d.get("package")).lower() == "true"
+        self.base = self.near = name
+        self.looked, self._failed = time.time(), 0
         self._changed()
         return {"there": there, "new": there and (not self.package.get("on") or count("new") > 0),
                 "what": str(d.get("what") or "").strip(),
-                "after": taken if taken and time.time() - taken < KNOWN_FOR else None}
+                "after": after if after and time.time() - after < KNOWN_FOR else None}
+
+    def _forget(self, look: str) -> None:
+        try:
+            os.remove(self._path(look))
+        except OSError:
+            pass
 
     async def _check(self, why: str, at: float | None = None) -> None:
         """Look at the porch and say what changed. at: when somebody was at the door, for a look because of them."""

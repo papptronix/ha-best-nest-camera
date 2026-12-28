@@ -242,9 +242,11 @@ garage: {camera: garage, door: binary_sensor.garage_door, notify: [notify.mobile
   package there turns on `binary_sensor.bestnest_package_at_the_door` and sends a quiet note with the picture. Each look is
   compared with the one before it, so a second or third package is news too, not only the first. It notices
   when it's picked up (and tells you if nobody opened the door), and reminds you after dark if it's still there.
-  Nest doesn't report everyone: with `every: 30` it also looks every 30 minutes while nobody is home, by daylight, and
-  tells you what came and between which times. Each look is 3 seconds of video and one question to your AI. Leave
-  `every` out for a doorbell that runs on its battery alone.
+  Nest doesn't report everyone: with `every: 30` the porch never goes unseen for more than 30 minutes by daylight while
+  nobody is home, nor for more than 2 hours after dark (`every_night`, in minutes; 0 = not at night). It tells you what
+  came and between which times, and catches up by itself after Home Assistant or your internet was down. Each look is
+  3 seconds of video; Home Assistant compares it with the last one itself, and asks your AI only when something changed.
+  Leave `every` out for a doorbell that runs on its battery alone.
 - **Garage left open**: someone leaves while the garage door is open and it's still open 2 minutes later → a note
   written by the AI from a look inside: who left, when, and which of your cars are still there.
 
