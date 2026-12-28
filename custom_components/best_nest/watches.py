@@ -1,9 +1,14 @@
 """Best Nest Camera AI watches (need an AI task in the options; each is off until set in the alert settings).
 
-Package at the door (settings `package`: {camera, door?, notify, url?}):
+Package at the door (settings `package`: {camera, door?, notify, url?, every?}):
+- every look at the porch is held against the one before it (both pictures go to the AI): what is new is a package of its
+  own, also beside one that already lies there. It gets a note and a mark on the timeline (timeline.py `package`);
 - someone at that camera (a doorbell's person or ring event): the AI looks at Nest's own picture of the event and says
   whether it looks like a delivery; if so, 90 s later (the courier gone) one quick look at the porch: a package there
   -> binary_sensor.bestnest_package_at_the_door on and a quiet notification with the picture;
+- `every` (minutes, 0 = never): while nobody is home and the sun is up, a look this often as well. Nest does not report
+  everyone (a courier behind a large box was nobody to it): what came is then found by the look, with the time of the look
+  before as the earliest it can have come;
 - while one is there: the next person at the door, or the `door` (a lock's binary sensor, on = unlocked, or a lock)
   opening, gets another look 90 s later; gone -> off (and if the door wasn't opened, "Package picked up");
 - 30 minutes after sunset, still there -> a reminder.
@@ -18,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import re
 import logging
+import os
 import secrets
 import time
 from collections.abc import Callable
@@ -26,7 +32,7 @@ from typing import Any
 
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.event import async_track_state_change_event, async_track_sunset
+from homeassistant.helpers.event import async_track_state_change_event, async_track_sunset, async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -46,6 +52,20 @@ GARAGE = ("The garage camera, inside the garage, now ({when}). {who}'s phone lef
           "{who} left at {left} and the garage is still open, then which of the household's cars are still inside, or "
           "that it looks empty, only from what the picture shows. {cars}'person_inside' = true if a person is visible in "
           "the garage. Never say who a person in the picture is.")
+# The same question with the look before it: what is new is told from two pictures, not from a count (on two weeks of
+# real looks, by day and by night, "new" was right every time, and the count was not).
+PORCH_PAIR = ("Two pictures of the same front porch from the same doorbell camera: the first from {before}, the second from "
+              "now ({when}). Packages are boxes, padded envelopes, bags and parcels that were left on the ground, the step, "
+              "by the wall or by the door. Not what belongs there: the doormat, plants, decorations, furniture, a shoe rack. "
+              "Look at the whole porch in the second picture, also behind and beside other packages and at the edges.\n"
+              "'packages' = how many packages lie there in the second picture (0 if none). 'new' = how many of those were "
+              "not there in the first picture. Light and colours differ between day and night: the same package in other "
+              "light, or moved a little, is not new. 'what' = up to 8 words naming the new package and where it is, the "
+              "largest first, e.g. 'a large brown box by the pillar'; if none is new, the same for what is there; empty if "
+              "there is none.")
+_COUNT = {"selector": {"number": {"min": 0, "max": 20, "mode": "box"}}, "required": True}
+PAIR_STRUCTURE = {"packages": _COUNT, "new": _COUNT, "what": {"selector": {"text": {}}}}
+KNOWN_FOR = 18 * 3600   # s: a look before this one older than that says nothing about when a package came
 PORCH_STRUCTURE = {"package": {"selector": {"boolean": {}}, "required": True}, "what": {"selector": {"text": {}}}}
 GARAGE_STRUCTURE = {"message": {"selector": {"text": {}}, "required": True}, "person_inside": {"selector": {"boolean": {}}}}
 OPEN = ("on", "unlocked", "open")
@@ -94,7 +114,8 @@ class Watches:
         self.pkg = settings.get("package") or {}
         self.gar = settings.get("garage") or {}
         self.store: Store[dict[str, Any]] = Store(hass, 1, "best_nest.watches")
-        self.package: dict[str, Any] = {}          # {on, seen_at, what}
+        self.package: dict[str, Any] = {}          # {on, seen_at (the newest), what (the newest), since (the first)}
+        self.base: str | None = None              # the porch as it was last answered for: the look the next is held against
         self.look_file: dict[str, str] = {}       # watch -> its latest look file
         self.snoozed: dict[str, float] = {}       # watch -> its notes muted until (epoch)
         self._lock = asyncio.Lock()
@@ -110,6 +131,7 @@ class Watches:
         d = await self.store.async_load() or {}
         self.package, self.look_file = d.get("package", {}), d.get("looks", {})
         self.snoozed = d.get("snoozed", {})
+        self.base = d.get("base") or self.look_file.get("package")
         hass = self.hass
         self._unsubs.append(hass.bus.async_listen("mobile_app_notification_action", self._on_snooze))
         if self.pkg.get("camera"):
@@ -117,6 +139,8 @@ class Watches:
             if self.pkg.get("door"):
                 self._unsubs.append(async_track_state_change_event(hass, [self.pkg["door"]], self._on_front_door))
             self._unsubs.append(async_track_sunset(hass, self._on_dusk, timedelta(minutes=30)))
+            if self.pkg.get("every"):
+                self._unsubs.append(async_track_time_interval(hass, self._on_time, timedelta(minutes=self.pkg["every"])))
         if self.gar.get("door") and self.gar.get("camera"):
             people = self.gar.get("people") or [s.entity_id for s in hass.states.async_all("person")]
             self._unsubs.append(async_track_state_change_event(hass, people, self._on_person))
@@ -131,7 +155,8 @@ class Watches:
         return lambda: self._listeners.remove(fn)
 
     def _changed(self) -> None:
-        self.store.async_delay_save(lambda: {"package": self.package, "looks": self.look_file, "snoozed": self.snoozed}, 2)
+        self.store.async_delay_save(lambda: {"package": self.package, "looks": self.look_file, "snoozed": self.snoozed,
+                                             "base": self.base}, 2)
         for fn in list(self._listeners):
             fn()
 
@@ -143,14 +168,15 @@ class Watches:
         tl = self.hass.data[DOMAIN].get("timeline")
         return tl._cars() if tl else ""
 
-    async def _ask(self, task: str, prompt: str, structure: dict, media: str, mime: str) -> dict | None:
+    async def _ask(self, task: str, prompt: str, structure: dict, media: str | list[str], mime: str) -> dict | None:
         if not self.ai:
             return None
         try:
             resp = await self.hass.services.async_call(
                 "ai_task", "generate_data",
                 {"task_name": task, "entity_id": self.ai, "instructions": prompt, "structure": structure,
-                 "attachments": [{"media_content_id": media, "media_content_type": mime}]},
+                 "attachments": [{"media_content_id": m, "media_content_type": mime}
+                                 for m in ([media] if isinstance(media, str) else media)]},
                 blocking=True, return_response=True)
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("Best Nest Camera %s failed: %s", task, err)
@@ -158,8 +184,9 @@ class Watches:
         d = (resp or {}).get("data") if isinstance(resp, dict) else None
         return d if isinstance(d, dict) else None
 
-    async def _look(self, watch: str, stream: str, task: str, prompt: str, structure: dict) -> dict | None:
-        """A 3-second look of the camera now (the whole picture, a yellow box on what moved) and the AI's answer."""
+    async def _look(self, watch: str, stream: str, task: str, prompt: str, structure: dict, before: str = "") -> dict | None:
+        """A 3-second look of the camera now (the whole picture, a yellow box on what moved) and the AI's answer.
+        before: an earlier look's file, shown to the AI first."""
         name = "aw" + secrets.token_hex(8)
         fut: asyncio.Future = self.hass.loop.create_future()
 
@@ -180,8 +207,8 @@ class Watches:
             return None
         self.look_file[watch] = f"{name}.webp"
         self._changed()
-        return await self._ask(task, prompt, structure, f"media-source://media_source/local/{ROOT}/.looks/{name}.webp",
-                               "image/webp")
+        return await self._ask(task, prompt, structure, [f"media-source://media_source/local/{ROOT}/.looks/{f}"
+                                                         for f in (before, f"{name}.webp") if f], "image/webp")
 
     async def _note(self, cfg: dict, title: str, message: str, picture: str, level: str, tag: str) -> None:
         watch = "package" if cfg is self.pkg else "garage"
@@ -218,80 +245,122 @@ class Watches:
         if self.hass.data[DOMAIN].get("devices", {}).get(stream) != data.get("device_id"):
             return
         what = "a ring" if data.get("type") == "doorbell_chime" else "a person seen"
-        self.hass.async_create_background_task(self._person(what), "best_nest package watch")
+        self.hass.async_create_background_task(self._person(what, time.time()), "best_nest package watch")
 
     @callback
     def _on_front_door(self, event: Event[EventStateChangedData]) -> None:
         new, old = event.data["new_state"], event.data["old_state"]
         if new and old and new.state in OPEN and old.state not in OPEN and self.package.get("on"):
-            self.hass.async_create_background_task(self._recheck("door"), "best_nest package watch")
+            self.hass.async_create_background_task(self._later("door"), "best_nest package watch")
+
+    def _away(self) -> bool:
+        sec = self.hass.data[DOMAIN].get("security")
+        return bool(sec and sec.modes()["away"])
 
     @callback
     def _on_dusk(self) -> None:
-        if self.package.get("on"):
-            self.hass.async_create_background_task(self._recheck("dusk"), "best_nest package watch")
+        if self.package.get("on") or (self.pkg.get("every") and self._away()):
+            self.hass.async_create_background_task(self._later("dusk"), "best_nest package watch")
 
-    async def _person(self, what: str) -> None:
+    @callback
+    def _on_time(self, *_: Any) -> None:
+        """Every so often while nobody is home, by daylight: what came without Nest saying a word."""
+        if self._away() and self.hass.states.is_state("sun.sun", "above_horizon") and not self._lock.locked():
+            self.hass.async_create_background_task(self._later("time", 0), "best_nest package watch")
+
+    async def _person(self, what: str, at: float) -> None:
         async with self._lock:
-            if self.package.get("on"):
-                await self._recheck("person")
-                return
-            stream = self.pkg["camera"]
-            snap = self._snapshot_cam(stream)
-            # Nest's picture of this event is saved a few seconds after the event
-            for _ in range(60):
-                st = self.hass.states.get(snap) if snap else None
-                t = st.attributes.get("event_time") if st else None
-                if isinstance(t, (int, float)) and time.time() - t < 120:
-                    break
-                await asyncio.sleep(1)
-            else:
-                return
-            await asyncio.sleep(2)
-            first = await self._ask("Delivery?", DELIVERY.format(what=what, when=_clock()),
-                                    {"delivery": {"selector": {"boolean": {}}, "required": True}},
-                                    f"media-source://camera/{snap}", "image/jpeg")
-            if not (first and str(first.get("delivery")).lower() == "true"):
-                return
-            await asyncio.sleep(90)
-            porch = await self._look("package", stream, "Package check", PORCH.format(when=_clock()), PORCH_STRUCTURE)
-            if porch and str(porch.get("package")).lower() == "true":
-                w = str(porch.get("what") or "").strip()
-                self.package = {"on": True, "seen_at": time.time(), "what": w}
-                self._changed()
-                await self._note(self.pkg, "\U0001F4E6 Package at the front door",
-                                 f"{(w[:1].upper() + w[1:]) if w else 'A package'}, left at {_clock()}.",
-                                 "camera.bestnest_package_look", "passive", "package_watch")
+            if not self.package.get("on"):
+                stream = self.pkg["camera"]
+                snap = self._snapshot_cam(stream)
+                # Nest's picture of this event is saved a few seconds after the event
+                for _ in range(60):
+                    st = self.hass.states.get(snap) if snap else None
+                    t = st.attributes.get("event_time") if st else None
+                    if isinstance(t, (int, float)) and time.time() - t < 120:
+                        break
+                    await asyncio.sleep(1)
+                else:
+                    return
+                await asyncio.sleep(2)
+                first = await self._ask("Delivery?", DELIVERY.format(what=what, when=_clock()),
+                                        {"delivery": {"selector": {"boolean": {}}, "required": True}},
+                                        f"media-source://camera/{snap}", "image/jpeg")
+                if not (first and str(first.get("delivery")).lower() == "true"):
+                    return
+            await asyncio.sleep(90)   # (the courier gone)
+            await self._check("person", at)
 
-    async def _recheck(self, why: str) -> None:
-        if why != "person":
-            async with self._lock:
-                await self._recheck_now(why)
+    async def _later(self, why: str, wait: float = 90) -> None:
+        async with self._lock:
+            if why == "door" and not self.package.get("on"):
+                return
+            await asyncio.sleep(wait)
+            await self._check(why)
+
+    async def _porch(self) -> dict | None:
+        """The porch now: {there, new, what, after (when it was last looked at: what is new came since)}; None: no answer."""
+        stream, before, taken = self.pkg["camera"], self.base, None
+        if before:
+            path = os.path.join(self.hass.config.media_dirs.get("local") or "/media", ROOT, ".looks", before)
+            try:
+                taken = await self.hass.async_add_executor_job(os.path.getmtime, path)
+            except OSError:   # (looks are kept two weeks)
+                before = None
+        if before:
+            d = await self._look("package", stream, "Package check", PORCH_PAIR.format(before=_day(taken), when=_clock()),
+                                 PAIR_STRUCTURE, before)
         else:
-            await self._recheck_now(why)
+            d = await self._look("package", stream, "Package check", PORCH.format(when=_clock()), PORCH_STRUCTURE)
+        if not d:
+            return None   # (the next look is held against the same picture: nothing is missed)
 
-    async def _recheck_now(self, why: str) -> None:
-        if not self.package.get("on"):
-            return
-        await asyncio.sleep(90)
-        porch = await self._look("package", self.pkg["camera"], "Package check", PORCH.format(when=_clock()), PORCH_STRUCTURE)
+        def count(k: str) -> int:
+            try:
+                return int(float(d.get(k) or 0))
+            except (TypeError, ValueError):
+                return 0
+        there = count("packages") > 0 if before else str(d.get("package")).lower() == "true"
+        self.base = self.look_file.get("package")
+        self._changed()
+        return {"there": there, "new": there and (not self.package.get("on") or count("new") > 0),
+                "what": str(d.get("what") or "").strip(),
+                "after": taken if taken and time.time() - taken < KNOWN_FOR else None}
+
+    async def _check(self, why: str, at: float | None = None) -> None:
+        """Look at the porch and say what changed. at: when somebody was at the door, for a look because of them."""
+        porch = await self._porch()
         if not porch:
             return
-        w = str(porch.get("what") or "").strip()
-        seen = self.package.get("seen_at")
-        if str(porch.get("package")).lower() != "true":
+        w, was, now = porch["what"], dict(self.package), time.time()
+        w = w[:1].upper() + w[1:]
+        if porch["new"]:
+            after = None if at else porch["after"]
+            self.package = {"on": True, "seen_at": now, "what": porch["what"],
+                            "since": (was.get("since") or was.get("seen_at") or now) if was.get("on") else now}
+            self._changed()
+            if tl := self.hass.data[DOMAIN].get("timeline"):
+                tl.package(self.pkg["camera"], at or now, w, (self.base or "").removesuffix(".webp"), after)
+            came = f"left at {_clock(at)}" if at else f"came between {_day(after)} and {_clock()}" if after else f"seen at {_clock()}"
+            await self._note(self.pkg, "\U0001F4E6 Another package at the front door" if was.get("on") else
+                             "\U0001F4E6 Package at the front door", f"{w or 'A package'}, {came}.",
+                             "camera.bestnest_package_look", "active" if why == "dusk" else "passive", "package_watch")
+        elif not was.get("on"):
+            return
+        elif not porch["there"]:
             # The door opened since the package was seen (or is open): someone at home took it in.
             door = self.hass.states.get(self.pkg.get("door") or "")
-            taken_in = bool(door) and (door.state in OPEN or door.last_changed.timestamp() > (self.package.get("seen_at") or 0))
+            taken_in = bool(door) and (door.state in OPEN or door.last_changed.timestamp() > (was.get("seen_at") or 0))
             self.package = {"on": False}
             self._changed()
-            if why == "person" and not taken_in:
+            if why in ("person", "time") and not taken_in:
+                who = f"someone was at the door at {_clock(at)}" if at else f"it was gone at {_clock()}"
                 await self._note(self.pkg, "\U0001F4E6 Package picked up",
-                                 f"The package left at the front door {_at(seen)} is gone; someone was at the door at {_clock()}.",
+                                 f"The package left at the front door {_at(was.get('seen_at'))} is gone; {who}.",
                                  self._snapshot_cam(self.pkg["camera"]) or "", "passive", "package_watch")
         elif why == "dusk":
             await self._note(self.pkg, "\U0001F4E6 Package still at the front door",
-                             f"{(w[:1].upper() + w[1:]) if w else 'A package'}, there since {_day(seen)}.",
+                             f"{w or 'A package'}, there since {_day(was.get('since') or was.get('seen_at'))}.",
                              "camera.bestnest_package_look", "active", "package_watch")
 
     # ---- garage left open ----

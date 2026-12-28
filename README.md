@@ -234,13 +234,17 @@ The bubbles come from the timeline, so they appear for what the timeline keeps: 
 With an AI task in the options, set in the alert settings:
 
 ```yaml
-package: {camera: doorbell, door: binary_sensor.front_door_lock, notify: [notify.mobile_app_my_phone]}
+package: {camera: doorbell, door: binary_sensor.front_door_lock, notify: [notify.mobile_app_my_phone], every: 30}
 garage: {camera: garage, door: binary_sensor.garage_door, notify: [notify.mobile_app_my_phone]}
 ```
 
 - **Package at the door**: someone at the door who looks like a courier → a look at the porch 90 seconds later; a
-  package there turns on `binary_sensor.bestnest_package_at_the_door` and sends a quiet note with the picture. It notices
+  package there turns on `binary_sensor.bestnest_package_at_the_door` and sends a quiet note with the picture. Each look is
+  compared with the one before it, so a second or third package is news too, not only the first. It notices
   when it's picked up (and tells you if nobody opened the door), and reminds you after dark if it's still there.
+  Nest doesn't report everyone: with `every: 30` it also looks every 30 minutes while nobody is home, by daylight, and
+  tells you what came and between which times. Each look is 3 seconds of video and one question to your AI. Leave
+  `every` out for a doorbell that runs on its battery alone.
 - **Garage left open**: someone leaves while the garage door is open and it's still open 2 minutes later → a note
   written by the AI from a look inside: who left, when, and which of your cars are still there.
 
@@ -282,7 +286,7 @@ Everything the cards show is there for your own cards too.
 
 | What | Where |
 |---|---|
-| The latest looks and events | `sensor.bestnest_timeline` attributes: `entries` (`t` time in epoch seconds, `s` camera, `n` name, `k` kinds, `zone`, `c` AI caption, `look`), `looks` (the street looks of the last 30 minutes), `last_person` (`{camera: {t, z, f}}`) |
+| The latest looks and events | `sensor.bestnest_timeline` attributes: `entries` (`t` time in epoch seconds, `s` camera, `n` name, `k` kinds, `zone`, `c` AI caption, `look`, and for a package nobody was seen bringing `after`: it came between `after` and `t`), `looks` (the street looks of the last 30 minutes), `last_person` (`{camera: {t, z, f}}`) |
 | A quick look (a moving picture of a moment) | `/media/local/bestnest/.looks/<look>.webp` |
 | The recordings | `media-source://media_source/local/bestnest/<YYYY-MM-DD>`: `<HHMMSS>.<camera>.<kinds>.<zones>.<late s>.<length s>.<m1\|m0>` + `.mp4` (the recording), `.nest.mp4` (Nest's own clip), `.jpg`, `.webp` (the moving thumbnail) |
 | Where it moved | `<clip>.boxes.svg`: its `<desc>` is JSON, `{"v": 1, "b": [[seconds, x1, y1, x2, y2], ...]}`, the corners as fractions of the frame, 4 a second |

@@ -37,5 +37,7 @@ class PackageSensor(BinarySensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         t = self._w.package.get("seen_at")
-        return {"seen_at": dt_util.utc_from_timestamp(t).isoformat() if t and self.is_on else None,
-                "what": self._w.package.get("what") if self.is_on else None}
+        first = self._w.package.get("since") or t
+        return {"seen_at": dt_util.utc_from_timestamp(t).isoformat() if t and self.is_on else None,   # the newest one
+                "what": self._w.package.get("what") if self.is_on else None,
+                "since": dt_util.utc_from_timestamp(first).isoformat() if first and self.is_on else None}

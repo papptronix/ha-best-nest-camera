@@ -11,6 +11,9 @@ Entries come from three places:
   street, the neighbour's side) gets no entry, only a look kept 30 minutes (`looks`, for maps and plans).
 - Doors (the settings' `doors`: {entity: {name, on, off, cameras}}) opened / unlocked / closed / locked while watching,
   with a quick look of their camera when they open.
+- The package watch (watches.py): a package that was not there before is noted on the entry of whoever brought it (kind
+  "package" added, `package` = what it is); one that nobody was seen bringing gets an entry of its own, with the look it was
+  found in and `after`: when the porch was last seen without it.
 Every person look also becomes that camera's last person (`last_person` {stream: {t, z, f}}, and
 camera.bestnest_<stream>_last_person), kept until someone gets home, "Mark as seen", or a night starts with people home.
 With an AI task chosen in the options, entries with a picture get a short caption (no names for people; the
@@ -49,7 +52,7 @@ ENTRY_REPEAT = 180      # s: the same camera + kind + zone isn't noted again
 MERGE_BEFORE, MERGE_AFTER = 30, 120   # s: a recording joins the entry of an event this close
 SEEN_KEEP = 600
 TITLES = {"person": "Person seen", "ring": "Doorbell", "motion": "Motion", "sound": "Sound", "open": "Opened",
-          "unlock": "Unlocked", "close": "Closed", "lock": "Locked"}
+          "unlock": "Unlocked", "close": "Closed", "lock": "Locked", "package": "Package"}
 # The camera's own label is only what set the entry off, and Nest is often wrong indoors at night: a blanket on a
 # sofa in night vision came back as "Person lying on the couch" two nights running (owner 2026-12-08). So: a person
 # only when one is plainly there.
@@ -280,6 +283,20 @@ class Timeline:
         self._add(entry)
 
     @callback
+    def package(self, stream: str, t: float, what: str, look: str, after: float | None = None) -> None:
+        """A package that was not at the door before (see watches.py)."""
+        if not self._watching():
+            return
+        e = None if after else next((e for e in self.entries if e["s"] == stream and {"person", "ring"} & set(e["k"])
+                                     and abs(e["t"] - t) <= MERGE_AFTER), None)
+        if e:
+            e["k"], e["package"] = [*(k for k in e["k"] if k != "package"), "package"], what
+            self._changed()
+            return
+        self._add({"t": t, "d": None, "b": None, "s": stream, "k": ["package"], "z": "-", "zone": "", "len": 0, "m": False,
+                   "c": what or None, "look": look or None, "text": "Package at the door", "after": after})
+
+    @callback
     def _on_look(self, event: Event) -> None:
         name = str(event.data.get("name") or "")
         p = self._pending.pop(name, None)
@@ -342,7 +359,7 @@ class Timeline:
             t = dt_util.utcnow().timestamp()
         rec = {"d": day, "b": base, "len": int(length), "m": moved == "m1"}
         # The recording of an event that already has an entry (a quick look, a door): added to it.
-        e = next((e for e in self.entries if e["s"] == stream and not e.get("b") and -MERGE_BEFORE <= e["t"] - t <= MERGE_AFTER), None)
+        e = next((e for e in self.entries if e["s"] == stream and not e.get("b") and e["k"] != ["package"] and -MERGE_BEFORE <= e["t"] - t <= MERGE_AFTER), None)
         if e:
             e.update(rec)
             e["k"] = sorted(set(e["k"]) | set(kinds.split(",")))

@@ -128,7 +128,9 @@ SETTINGS = vol.Schema({
     # AI watches (watches.py)
     vol.Optional("package"): {vol.Required("camera"): cv.string, vol.Optional("door"): cv.entity_id,
                               vol.Optional("notify", default=[]): vol.All(cv.ensure_list, [cv.string]),
-                              vol.Optional("url"): cv.string},
+                              vol.Optional("url"): cv.string,
+                              # minutes: also a look this often while nobody is home, by daylight (0 = never)
+                              vol.Optional("every", default=0): vol.Any(0, vol.All(vol.Coerce(int), vol.Range(min=10, max=240)))},
     vol.Optional("garage"): {vol.Required("camera"): cv.string, vol.Required("door"): cv.entity_id,
                              vol.Optional("people", default=[]): vol.All(cv.ensure_list, [cv.entity_id]),
                              vol.Optional("notify", default=[]): vol.All(cv.ensure_list, [cv.string]),

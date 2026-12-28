@@ -1770,7 +1770,7 @@ if (!customElements.get("best-nest-panel")) customElements.define("best-nest-pan
 // Best Nest Camera timeline: the latest events across all cameras (sensor.bestnest_timeline's entries, newest first): a moving
 // thumbnail, "Front Yard · Person", the AI caption when there is one, the time. New since "Mark as seen" get a dot.
 // A tap opens that event on the Best Nest Camera page. Config: entity, max (rows, default 6), title.
-const TL_KIND = { ring: "Doorbell", person: "Person", motion: "Motion", sound: "Sound", test: "Test", open: "Door opened", unlock: "Door unlocked" };
+const TL_KIND = { ring: "Doorbell", package: "Package", person: "Person", motion: "Motion", sound: "Sound", test: "Test", open: "Door opened", unlock: "Door unlocked" };
 const tlSigned = new Map();
 class BestNestTimelineCard extends HTMLElement {
   setConfig(c) { this.c = { entity: "sensor.bestnest_timeline", max: 6, title: "Camera timeline", ...c }; }
@@ -1861,7 +1861,7 @@ class BestNestTimelineCard extends HTMLElement {
     const list = R.querySelector(".list");
     if (!items.length) { list.innerHTML = `<div class="empty">No camera events yet.</div>`; return; }
     list.innerHTML = items.map((e) => {
-      const kind = TL_KIND[["ring", "person", "open", "unlock", "motion", "sound", "test"].find((k) => e.k.includes(k)) || "motion"];
+      const kind = TL_KIND[["ring", "package", "person", "open", "unlock", "motion", "sound", "test"].find((k) => e.k.includes(k)) || "motion"];
       const zone = e.z && e.z !== "-" ? (this._zones[e.z] || e.z.replace(/-/g, " ")) : "";
       const when = new Date(e.t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
       const day = new Date(e.t * 1000).toDateString() === new Date().toDateString() ? "" : new Date(e.t * 1000).toLocaleDateString([], { weekday: "short" }) + " ";
