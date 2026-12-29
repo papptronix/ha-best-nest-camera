@@ -7,6 +7,7 @@ URL_BASE: Final = "/best_nest"      # the card's files
 CARD: Final = "best-nest-history-card.js"
 PANEL_URL: Final = "best-nest"      # the sidebar page
 EVENT_UPDATE: Final = "bestnest_update"  # the add-on fires it for every file it adds
+EVENT_RECORDING: Final = "bestnest_recording"  # the add-on: a recording started, or another event joined it
 CONF_AI_TASK: Final = "ai_task_entity"   # optional: AI captions on the timeline
 ADDON_CGI: Final = "http://127.0.0.1:1986/cgi-bin"  # the add-on's alert views (it runs on the host network)
 SLOTS: Final = 10                     # alert views that go round (default; option alert_views)

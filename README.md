@@ -95,7 +95,7 @@ The **Best Nest Camera** page in the sidebar has your cameras and their history:
 - **A camera**: tap it to watch it live with its own events below and the filter open. The picture carries on from
   the tab, with no second stream. A tab with one camera opens straight into it.
 - **History**: every camera's events, newest first ("Person · Front door", "3:06 PM · 17 sec"), from today back
-  through the older days as you scroll. Tap one to play it with the yellow box. Filter by camera, by type (people,
+  through the older days as you scroll. An event is listed the moment it starts recording ("Recording…"; tap it for that camera live), and gets its picture and clip when they're ready. Tap one to play it with the yellow box. Filter by camera, by type (people,
   doorbell, motion and sound, doors) or by zone, so passers-by on the street can be hidden. On a phone, swipe a camera's picture down to go back. On a screen that is wide for its height (a phone on its side, an unfolded one, a tablet) a doorbell's tall picture stands beside its events, as large as the page allows. Pull the list down to load
   clips recorded since you opened it.
 
@@ -272,7 +272,7 @@ someone gets home. Actions: `best_nest.mark_seen`.
 
 | Entity | What it is |
 |---|---|
-| `sensor.bestnest_last_event` | When the last clip was saved (and which camera) |
+| `sensor.bestnest_last_event` | When the last clip was saved (and which camera); `recording`: what is being recorded right now |
 | `sensor.bestnest_timeline` | How many events are new since "Mark as seen"; the latest ones in its attributes |
 | `camera.bestnest_<camera>_snapshot` | Each camera's latest picture, a poster while a live stream starts (`snapshot_time` attribute) |
 | `camera.bestnest_<camera>_last_person` | The last person the camera saw while you were away or asleep (a moving picture) |
@@ -293,7 +293,7 @@ Everything the cards show is there for your own cards too.
 | The recordings | `media-source://media_source/local/bestnest/<YYYY-MM-DD>`: `<HHMMSS>.<camera>.<kinds>.<zones>.<late s>.<length s>.<m1\|m0>` + `.mp4` (the recording), `.nest.mp4` (Nest's own clip), `.jpg`, `.webp` (the moving thumbnail) |
 | Where it moved | `<clip>.boxes.svg`: its `<desc>` is JSON, `{"v": 1, "b": [[seconds, x1, y1, x2, y2], ...]}`, the corners as fractions of the frame, 4 a second |
 | A camera live, as the cards play it | `window.bestNestCameraConfig(camera, name)` gives a WebRTC Camera card config; set `el.__bestnest = true` on the `webrtc-camera` element for Best Nest Camera's behaviour (picture first, ● LIVE, pinch zoom) |
-| When something new comes in | Events `bestnest_timeline_entry`, `bestnest_look_ready`, `bestnest_alerted`; `sensor.bestnest_last_event` changes with each clip |
+| When something new comes in | Events `bestnest_timeline_entry`, `bestnest_look_ready`, `bestnest_alerted`; `sensor.bestnest_last_event` changes with each clip; `bestnest_recording` when a recording starts |
 
 Pictures and clips sit behind Home Assistant's login: sign a path first with the `auth/sign_path` websocket call.
 

@@ -7,7 +7,8 @@
 // Files: the media folder local/<root>/<YYYY-MM-DD>/, named
 //   <HHMMSS>.<stream>.<kinds>.<zones>.<late s>.<length s>.<m1|m0>.{jpg,mp4,nest.mp4,webp,boxes.svg,nest.boxes.svg}
 // A day is one media_source/browse_media call; pictures and clips load through signed paths (behind Home Assistant's
-// login). <sensor> changes whenever the add-on adds a file, and the card refreshes that day.
+// login). <sensor> changes whenever the add-on adds a file, and the card refreshes that day; its `recording` says what is
+// being recorded right now: listed at once ("Recording…"), until its files are there. A tap on it shows that camera live.
 // A camera's own timeline: with a camera picked (its chip, or <url_path>?camera=<stream>) the player shows that camera
 // live (when the WebRTC Camera card is installed) until an event is tapped. &day=<YYYY-MM-DD>&event=<file base> opens
 // one event.
@@ -108,6 +109,15 @@ function missedOf(it) {
 }
 const missedText = (it) => (it.kinds.includes("person") || it.kinds.includes("ring") ? "gone before recording" : "nothing moving by then");
 
+// What is being recorded right now (the sensor's `recording`), as events of the list. Its base is what its files' names
+// will start with (<HHMMSS>.<stream>).
+function recordingNow(st) {
+  const l = st && Array.isArray(st.attributes.recording) ? st.attributes.recording : [];
+  return l.flatMap((r) => parse(r.day, [`${r.time}.${r.stream}.${(r.kinds || []).join(",")}.${(r.zones || []).join(",") || "-"}.0.0.m0.jpg`]))
+    .map((i) => ({ ...i, rec: true, base: shortBase(i.base), jpg: null, missed: false }));
+}
+const shortBase = (b) => b.split(".", 2).join(".");
+
 // A light tap from the phone (the Home Assistant app plays it; nothing happens in a browser), as Home Assistant's own
 // controls do: "selection" for picking a tab, chip or day, "light" for opening something.
 const buzz = (kind) => window.dispatchEvent(new CustomEvent("haptic", { detail: kind || "light" }));
@@ -176,14 +186,14 @@ class BestNestHistoryCard extends HTMLElement {
     if (!/^[a-z0-9_]+$/.test(cam)) {
       // Opened plainly (the sidebar) after a camera's timeline: all cameras again.
       if (this._fromNav) {
-        this._fromNav = false; this._cam = null; this._picked = false; this._openFilters = false;
+        this._fromNav = false; this._cam = null; this._picked = false; this._recCam = null; this._openFilters = false;
         if (this.$filters) this.$filters.hidden = true;   // every camera's history opens with the filter closed
         this._backVis();
         if (this._days) this._render();
       }
       return;
     }
-    this._cam = cam; this._kind = null; this._zone = null; this._picked = false;
+    this._cam = cam; this._kind = null; this._zone = null; this._picked = false; this._recCam = null;
     this._fromNav = true;
     if (this.$sbox) this._endSearch();
     // A camera's timeline opens with its filter closed: the filter button shows them (owner 2026-12-08; open 12-06 to 12-08)
@@ -256,6 +266,7 @@ class BestNestHistoryCard extends HTMLElement {
     const sig = st ? `${st.state}|${st.attributes.day || ""}` : "";
     if (this._sig !== undefined && sig !== this._sig) this._changed(st);
     this._sig = sig;
+    this._recording(st);
   }
 
   // ---------- skeleton ----------
@@ -435,6 +446,10 @@ class BestNestHistoryCard extends HTMLElement {
       .row.sel { background: color-mix(in srgb, var(--primary-color, #03a9f4) 16%, var(--bg-sel)); }
       .row.missed:not(.sel) .th, .row.missed:not(.sel) .tx { opacity: .55; }
       .th { position: relative; flex: 0 0 66px; width: 66px; height: 66px; border-radius: 13px; background: rgba(127,127,127,.18); }
+      /* being recorded: a red dot that breathes, where its picture will be */
+      .row.rec .th::after { content: ""; position: absolute; left: 50%; top: 50%; width: 12px; height: 12px; margin: -6px; border-radius: 50%;
+                            background: #e5484d; animation: bnRec 1.6s ease-in-out infinite; }
+      @keyframes bnRec { 50% { opacity: .35; } }
       .th img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .2s; border-radius: 13px; }
       .th img.ok { opacity: 1; }
       .tx { min-width: 0; }
@@ -548,7 +563,7 @@ class BestNestHistoryCard extends HTMLElement {
       if (!this.$filters.hidden && this.$list.scrollTop > 0) this.$list.scrollTo({ top: 0, behavior: calm() ? "auto" : "smooth" });   // (at the list's top)
     });
     this.$cams.addEventListener("click", (e) => { const b = e.target.closest("[data-cam]"); if (!b) return;
-      this._cam = b.dataset.cam || null; this._picked = false;
+      this._cam = b.dataset.cam || null; this._picked = false; this._recCam = null;
       // A type or zone this camera never had is let go (owner 2026-12-06: Sidewalk/Street stayed on for the doorbell)
       const all = this._allItems();
       if (this._kind && !all.some((i) => this._match(i, { kind: false }) && i.group === this._kind)) this._kind = null;
@@ -817,6 +832,34 @@ class BestNestHistoryCard extends HTMLElement {
     return items;
   }
 
+  // What is being recorded now. One that ended stays in the list until its files are found there (_dayItems), so it turns
+  // into the finished event in its place instead of going and coming back.
+  _recording(st) {
+    const l = (st && st.attributes.recording) || [];
+    if (l === this._recRaw) return;
+    this._recRaw = l;
+    const sig = JSON.stringify(l);
+    if (sig === (this._recSig || "[]")) return;
+    this._recSig = sig;
+    const now = recordingNow(st), is = new Set(now.map((i) => `${i.day}/${i.base}`));
+    this._recs = [...now, ...(this._recs || []).filter((i) => !is.has(`${i.day}/${i.base}`)).map((i) => ({ ...i, over: true }))];
+    if (this._recs.some((i) => i.over)) { clearTimeout(this._recT); this._recT = setTimeout(() => this._recOver(), 6000); }   // (should its day never be read)
+    if (this._days) { this._collect(); this._render(); }
+  }
+
+  _recOver() {
+    this._recs = (this._recs || []).filter((i) => !i.over);
+    if (this._days) { this._collect(); this._render(); }
+  }
+
+  // A day's events: what is being recorded first (without what is saved already), then its files.
+  _dayItems(d) {
+    const l = dayCache.get(`${this.c.root}/${d}`) || [], r = (this._recs || []).filter((i) => i.day === d);
+    if (!r.length) return l;
+    const have = new Set(l.map((i) => shortBase(i.base)));
+    return [...r.filter((i) => !have.has(i.base)), ...l].sort((a, b) => b.t - a.t);
+  }
+
   _changed(st) {
     clearTimeout(this._upd);
     this._upd = setTimeout(async () => {
@@ -849,7 +892,7 @@ class BestNestHistoryCard extends HTMLElement {
   }
 
   _collect() {
-    this._items = this._shownDays().flatMap((d) => dayCache.get(`${this.c.root}/${d}`) || []);
+    this._items = this._shownDays().flatMap((d) => this._dayItems(d));
   }
 
   _moreDays() {
@@ -902,7 +945,7 @@ class BestNestHistoryCard extends HTMLElement {
   _filtered() { return !!(this._cam || this._kind || this._zone); }
 
   // Every kept day's events (the chips count these: the same numbers however far the list is scrolled).
-  _allItems() { return this._allDays().flatMap((d) => dayCache.get(`${this.c.root}/${d}`) || []); }
+  _allItems() { return this._allDays().flatMap((d) => this._dayItems(d)); }
 
   _visible() {
     const f = this._search && this._search.found;
@@ -1032,10 +1075,12 @@ class BestNestHistoryCard extends HTMLElement {
     // On top: an event that was picked; else with one camera picked, that camera live; else the newest event (shown
     // as a picture until Play).
     if (this._picked && !vis.some((i) => i.base === this._sel)) this._picked = false;
-    if (!this._picked && this._cam && this._showLive(this._cam)) { /* live */ }
+    const live = this._cam || this._recCam;   // (_recCam: a recording in progress was tapped in the list of all cameras)
+    if (!this._picked && live && this._showLive(live)) { /* live */ }
     else if (!this._picked) {
       this._hideLive();
-      if (vis[0]) { if (vis[0].base !== this._sel) this._cue(vis[0]); } else this._stop();
+      const newest = vis.find((i) => !i.rec);
+      if (newest) { if (newest.base !== this._sel) this._cue(newest); } else this._stop();
     }
     this.$livebtn.hidden = !(this._cam && !this._liveEl && !this._rtcWait && this._canLive(this._cam));
     this._renderList(vis);
@@ -1065,11 +1110,12 @@ class BestNestHistoryCard extends HTMLElement {
     const S = this._search;
     const multi = (S || new Set((this._items || []).map((i) => i.s)).size > 1) && !this._cam;
     const row = (i) => {
-      const l2 = [timeOf(i.t), i.missed ? missedText(i) : i.mp4 || i.nest ? dur(i.len) : "no video"];
+      const l2 = [timeOf(i.t), i.rec ? "Recording…" : i.missed ? missedText(i) : i.mp4 || i.nest ? dur(i.len) : "no video"];
       if (multi) l2.unshift(this._camName(i.s));
+      if (multi && i.rec) l2.splice(1, 1);   // (its time is now, and a long camera name needs the room)
       const why = S && S.why && S.why.get(`${i.day}/${i.base}`);
-      return `<div class="row${i.base === this._sel ? " sel" : ""}${i.missed ? " missed" : ""}" data-b="${esc(i.base)}" role="button" tabindex="0">` +
-        `<div class="th"><img alt="" decoding="async" data-day="${i.day}" data-f="${esc(i.webp || i.jpg || "")}"></div>` +
+      return `<div class="row${i.base === this._sel ? " sel" : ""}${i.missed ? " missed" : ""}${i.rec ? " rec" : ""}" data-b="${esc(i.base)}" role="button" tabindex="0">` +
+        `<div class="th">${i.rec ? "" : `<img alt="" decoding="async" data-day="${i.day}" data-f="${esc(i.webp || i.jpg || "")}">`}</div>` +
         `<div class="tx"><div class="t1">${esc([title(i), this._zoneLabel(i)].filter(Boolean).join(" · "))}</div>` +
         `<div class="t2">${esc(l2.join(" · "))}</div>${why ? `<div class="why">${esc(why)}</div>` : ""}</div></div>`;
     };
@@ -1115,6 +1161,7 @@ class BestNestHistoryCard extends HTMLElement {
     for (const el of this.$list.querySelectorAll(".row[data-b], .dh")) {
       const key = el.dataset.b || `day ${el.dataset.day}`;
       let s = seen.get(key);
+      if (!s && el.dataset.b && (s = seen.get(shortBase(key)))) seen.set(key, s);   // it was there while it was being recorded
       if (!s) seen.set(key, s = { t: quiet ? -1e9 : now, d: quiet ? 0 : Math.min(k++, 10) * 35 });
       const late = now - s.t;
       if (late > s.d + 340) continue;
@@ -1202,6 +1249,14 @@ class BestNestHistoryCard extends HTMLElement {
   async _open(base) {
     const i = this._visible().find((x) => x.base === base) || (this._items || []).find((x) => x.base === base);
     if (!i) return;
+    if (i.rec) {   // still being recorded: its camera, live
+      this._picked = false;
+      this._recCam = i.s;
+      this._render();
+      this.$player.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      return;
+    }
+    this._recCam = null;
     this._picked = true;
     await this._cue(i);
     this._play();

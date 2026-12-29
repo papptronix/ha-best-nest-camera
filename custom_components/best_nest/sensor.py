@@ -1,19 +1,25 @@
-"""Best Nest Camera last event: when the add-on last added a file (and which camera, which day), so the card refreshes."""
+"""Best Nest Camera last event: when the add-on last added a file (and which camera, which day), so the card refreshes;
+and what is being recorded right now (`recording`), so the card can show it before its file is there."""
 from __future__ import annotations
 
 import copy
 
+from collections.abc import Callable
 from datetime import datetime
+import re
 from typing import Any
 
 from homeassistant.components.sensor import RestoreSensor, SensorDeviceClass, SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
 from . import _names
-from .const import DOMAIN, EVENT_UPDATE
+from .const import DOMAIN, EVENT_RECORDING, EVENT_UPDATE
+
+RECORDING_MAX = 240  # s: a recording (90 s at most, then its pictures are made) not saved by then never will be
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
@@ -55,26 +61,60 @@ class LastEventSensor(RestoreSensor):
     _attr_device_class = SensorDeviceClass.TIMESTAMP
     _attr_icon = "mdi:cctv"
     _attr_should_poll = False
+    _unrecorded_attributes = frozenset({"recording"})
 
     def __init__(self) -> None:
         self._attr_native_value: datetime | None = None
         self._attrs: dict[str, Any] = {}
+        self._recording: dict[str, dict[str, Any]] = {}   # "<day>/<HHMMSS>.<stream>" (what its files start with) -> it
+        self._ends: dict[str, Callable[[], None]] = {}
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        return self._attrs
+        # (copies: Home Assistant compares with the state it holds)
+        return {**self._attrs, "recording": copy.deepcopy(list(self._recording.values()))}
 
     async def async_added_to_hass(self) -> None:
         last = await self.async_get_last_sensor_data()
         if last and isinstance(last.native_value, datetime):
             self._attr_native_value = last.native_value
         self.async_on_remove(self.hass.bus.async_listen(EVENT_UPDATE, self._on_update))
+        self.async_on_remove(self.hass.bus.async_listen(EVENT_RECORDING, self._on_recording))
+        self.async_on_remove(lambda: [stop() for stop in self._ends.values()])
+
+    @callback
+    def _on_recording(self, event: Event) -> None:
+        d = {k: str(event.data.get(k) or "") for k in ("stream", "day", "time", "kind", "zone")}
+        if not (re.fullmatch(r"[a-z0-9_]+", d["stream"]) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", d["day"])
+                and re.fullmatch(r"\d{6}", d["time"]) and re.fullmatch(r"[a-z]+", d["kind"])
+                and re.fullmatch(r"[A-Za-z0-9-]+", d["zone"])):
+            return
+        key = f"{d['day']}/{d['time']}.{d['stream']}"
+        r = self._recording.get(key)
+        if r is None:
+            r = self._recording[key] = {"stream": d["stream"], "day": d["day"], "time": d["time"], "kinds": [], "zones": []}
+
+            @callback
+            def give_up(_: datetime) -> None:
+                self._ends.pop(key, None)
+                if self._recording.pop(key, None):
+                    self.async_write_ha_state()
+            self._ends[key] = async_call_later(self.hass, RECORDING_MAX, give_up)
+        if d["kind"] not in r["kinds"]:
+            r["kinds"].append(d["kind"])
+        if d["zone"] != "-" and d["zone"] not in r["zones"]:
+            r["zones"].append(d["zone"])
+        self.async_write_ha_state()
 
     @callback
     def _on_update(self, event: Event) -> None:
         d = event.data
         self._attr_native_value = dt_util.utcnow()
         self._attrs = {k: d.get(k) for k in ("stream", "day", "file") if d.get(k)}
+        key = f"{d.get('day')}/{'.'.join(str(d.get('file') or '').split('.')[:2])}"   # saved: no longer being recorded
+        self._recording.pop(key, None)
+        if stop := self._ends.pop(key, None):
+            stop()
         self.async_write_ha_state()
 
 

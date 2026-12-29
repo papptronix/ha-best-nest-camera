@@ -16,7 +16,9 @@
 #   ... .boxes.svg  where things moved in the .mp4, 4 times a second (boxes.sh): the card's yellow box over the playing
 #   ... .nest.boxes.svg  video (and over Nest's clip); none when nothing moved
 # kinds/zones: comma-separated (person, motion, sound, ring, test / Nest zone name, '-' = none); m1 = something moved in
-# the recording. Fires bestnest_update {stream, day, file} for each new file.
+# the recording. Fires bestnest_update {stream, day, file} for each new file, and before it, as soon as a recording starts
+# (and for each event that joins it), bestnest_recording {stream, day, time, kind, zone}: <day> and <time> (HHMMSS) are the
+# ones its files will have, so the list can show it while it is still being recorded.
 # Mode "nest": only Nest's clip, for an event whose recording is already running (a second notice of the same event that
 # now carries Nest's video). Mode "previews" / "repreviews": make the moving thumbnails missing from the saved clips
 # (repreviews: all of them again), one after another, logged in $ROOT/.previews.log; the other arguments are ignored.
@@ -40,6 +42,12 @@ case "$t" in ''|*[!0-9]*) t=$now ;; esac
 fire() {  # fire <day> <file>
   [ -n "$TOKEN" ] && curl -sf -m 10 -o /dev/null -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
     -d "{\"stream\": \"$s\", \"day\": \"$1\", \"file\": \"$2\"}" http://supervisor/core/api/events/bestnest_update
+}
+
+started() {  # started <event epoch the recording is named after>: this event is being recorded (in the background: nothing waits for it)
+  [ -n "$TOKEN" ] && curl -sf -m 10 -o /dev/null -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+    -d "{\"stream\": \"$s\", \"day\": \"$(date -d "@$1" +%F)\", \"time\": \"$(date -d "@$1" +%H%M%S)\", \"kind\": \"$k\", \"zone\": \"$z\"}" \
+    http://supervisor/core/api/events/bestnest_recording &
 }
 
 thumb() {  # thumb <video> <seconds in> <out.jpg>: one frame, 240 high
@@ -138,14 +146,17 @@ fi
 
 # One recording per camera: a later event joins the running one (its line in $RUN/<stream>.ev also keeps it going).
 note() { echo "$t $k $z $id" >> "$RUN/$s.ev"; }
+joined() { note; n=$(cat "$RUN/$s.t" 2>/dev/null); [ -n "$n" ] && started "$n"; }
 if ! mkdir "$RUN/$s.lock" 2>/dev/null; then
   if [ $(( now - $(stat -c %Y "$RUN/$s.lock" 2>/dev/null || echo "$now") )) -gt $((MAX + 180)) ]; then
-    rm -rf "$RUN/$s.lock"; mkdir "$RUN/$s.lock" 2>/dev/null || { note; exit 0; }   # a recorder that died
+    rm -rf "$RUN/$s.lock"; mkdir "$RUN/$s.lock" 2>/dev/null || { joined; exit 0; }   # a recorder that died
   else
-    note; exit 0
+    joined; exit 0
   fi
 fi
 note
+echo "$t" > "$RUN/$s.t"
+started "$t"
 
 day=$(date -d "@$t" +%F); dir="$ROOT/$day"; mkdir -p "$dir"
 raw=$(mktemp /tmp/histraw.XXXXXX)
@@ -165,6 +176,7 @@ done
 kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
 ev=$(mktemp /tmp/histev.XXXXXX)
 mv "$RUN/$s.ev" "$ev" 2>/dev/null
+rm -f "$RUN/$s.t"
 rmdir "$RUN/$s.lock" 2>/dev/null   # the next event starts a new recording
 
 late=$(( ${first:-$t0} - t )); [ "$late" -lt 0 ] && late=0
