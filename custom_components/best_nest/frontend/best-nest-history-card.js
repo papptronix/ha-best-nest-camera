@@ -273,6 +273,9 @@ class BestNestHistoryCard extends HTMLElement {
   _build() {
     const r = (this._root = this.attachShadow({ mode: "open" }));
     r.innerHTML = `<style>
+      /* a finger that rests on a word or a picture selects nothing, as in an app; the search field must stay typable (Safari) */
+      :host { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+      input { -webkit-user-select: text; user-select: text; }
       :host { display: block; --bg: rgba(255,255,255,.62); --bg-sel: rgba(255,255,255,.95); --blur: blur(18px) saturate(1.4); }
       :host([dark]) { --bg: rgba(255,255,255,.08); --bg-sel: rgba(255,255,255,.2); }
       /* Own frosted backgrounds: in a panel view HA makes --ha-card-background transparent. */
@@ -1527,6 +1530,7 @@ class BestNestPanel extends HTMLElement {
   _build() {
     const r = this._root = this.attachShadow({ mode: "open" });
     r.innerHTML = `<style>
+      :host { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
       :host { display: flex; flex-direction: column; height: 100%; background: var(--primary-background-color);
               color: var(--primary-text-color); }
       /* the header is part of the page, as in the iPhone's own apps (no coloured bar) */
@@ -1842,6 +1846,7 @@ class BestNestTimelineCard extends HTMLElement {
   _build() {
     const r = this.attachShadow({ mode: "open" });
     r.innerHTML = `<style>
+      :host { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
       ha-card { padding: 12px 14px 8px; }
       .hd { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
       .hd b { font-size: 16px; flex: 1; }

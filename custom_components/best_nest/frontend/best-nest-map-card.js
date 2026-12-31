@@ -84,7 +84,7 @@ class BestNestMapCard extends HTMLElement {
     const R = this.shadowRoot || this.attachShadow({ mode: "open" });
     const img = this.c.image;
     R.innerHTML = `<style>
-      :host { display: block; }
+      :host { display: block; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
       ha-card { overflow: hidden; }
       .map { position: relative; }
       .map img.bg { display: block; width: 100%; height: auto; }
@@ -218,6 +218,7 @@ class BestNestMapCard extends HTMLElement {
     const host = document.createElement("div");
     const R = host.attachShadow({ mode: "open" });
     R.innerHTML = `<style>
+      .bg { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
       .bg { position: fixed; inset: 0; z-index: 9999; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; padding: 16px;
             animation: bnBg .22s ease; }
       .box { animation: bnBox .3s cubic-bezier(.2,.8,.2,1); }

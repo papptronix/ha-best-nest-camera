@@ -88,7 +88,13 @@ class BestNestCameraCard extends HTMLElement {
   }
   getCardSize() { return 4; }
   getGridOptions() { return { columns: 12, min_columns: 6 }; }
-  connectedCallback() { this.style.display = "block"; BN_CARDS.add(this); if (!this._built) this._build(); }
+  connectedCallback() {
+    this.style.display = "block";
+    // a finger that rests on the picture or the camera's name selects nothing (the inner card inherits it)
+    this.style.setProperty("-webkit-user-select", "none"); this.style.setProperty("user-select", "none"); this.style.setProperty("-webkit-touch-callout", "none");
+    BN_CARDS.add(this);
+    if (!this._built) this._build();
+  }
   disconnectedCallback() { BN_CARDS.delete(this); }
   set hass(h) {
     this._hass = h;
