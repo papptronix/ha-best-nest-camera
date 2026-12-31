@@ -257,7 +257,7 @@ Both watches' notes have **Snooze 5 min / 15 min / 1 hour**: that watch's notes 
 While you're away or asleep (the alert settings' `away` / `night`), people and doorbell rings get a timeline entry at
 once with a 3-second **quick look** that zooms in on what moved, doors too (`doors: {entity: {name, cameras}}`), each
 with an AI caption. People outside the zones that count (`zones: {front_yard: [Front - Close]}`, e.g. on the street)
-get only a look, kept 30 minutes. The last person each camera saw stays as `camera.bestnest_<camera>_last_person` until
+get only a look, kept 30 minutes; with `passers: false` not even that. The last person each camera saw stays as `camera.bestnest_<camera>_last_person` until
 someone gets home. Actions: `best_nest.mark_seen`.
 
 ### Other actions

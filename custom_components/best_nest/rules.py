@@ -139,6 +139,8 @@ SETTINGS = vol.Schema({
                              vol.Optional("url"): cv.string},
     # The timeline: zones that count per camera ("*" any named zone; others = looks only), and doors to note
     vol.Optional("zones", default={}): {cv.string: vol.All(cv.ensure_list, [cv.string])},
+    # Someone outside those zones: a look for maps and plans, and the camera's last person (true), or nothing at all (false)
+    vol.Optional("passers", default=True): cv.boolean,
     vol.Optional("doors", default={}): {cv.entity_id: {vol.Optional("name"): cv.string, vol.Optional("on"): cv.string,
                                                        vol.Optional("off"): cv.string,
                                                        vol.Optional("cameras", default=[]): vol.All(cv.ensure_list, [cv.string])}},

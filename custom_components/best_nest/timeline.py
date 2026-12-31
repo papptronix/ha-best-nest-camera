@@ -8,7 +8,8 @@ Entries come from three places:
 - Nest events while watching (away, or night: the alert settings' modes): a person or a ring in a zone that counts
   (the settings' `zones`) gets an entry at once with a quick look: 3 seconds of the camera, zoomed in on what moved
   and following it (a doorbell's own Nest picture of the event when it has one). A person outside those zones (the
-  street, the neighbour's side) gets no entry, only a look kept 30 minutes (`looks`, for maps and plans).
+  street, the neighbour's side) gets no entry, only a look kept 30 minutes (`looks`, for maps and plans); with the
+  setting `passers: false` not even that, and they are never that camera's last person.
 - Doors (the settings' `doors`: {entity: {name, on, off, cameras}}) opened / unlocked / closed / locked while watching,
   with a quick look of their camera when they open.
 - The package watch (watches.py): a package that was not there before is noted on the entry of whoever brought it (kind
@@ -238,8 +239,8 @@ class Timeline:
         counts = kind == "ring" or not want or (any(not broad.search(z) for z in zones) if "*" in want
                                                  else any(z in want for z in zones))
         if not counts:
-            # Outside the zones that count: a look for maps and plans only.
-            if kind == "person" and not any(l["s"] == stream and now - l["t"] < STREET_REPEAT for l in self.looks) \
+            # Outside the zones that count: a look for maps and plans only, or nothing (the setting `passers`).
+            if kind == "person" and sec.s.get("passers", True) and not any(l["s"] == stream and now - l["t"] < STREET_REPEAT for l in self.looks) \
                     and not self._recent_look(stream, LOOK_REPEAT):
                 name = self._quick_look(stream, {"person": True, "z": zone})
                 self.looks.insert(0, {"t": now, "s": stream, "n": name, "z": zone})
