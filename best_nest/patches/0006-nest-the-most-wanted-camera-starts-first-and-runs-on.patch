@@ -1,0 +1,1239 @@
+From c3f6e78fd42c1e5f2e859f5871309252151838e6 Mon Sep 17 00:00:00 2001
+From: papptronix <papptronix@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 12:17:43 -0800
+Subject: [PATCH] nest: the most wanted camera starts first, and runs on for a
+ minute
+
+Google allows 10 camera commands a minute for the whole home, and all
+stream starts waited for them in one line: after two pages of cameras,
+the one that somebody opened waited up to a minute.
+
+- A viewer says how much it needs its stream, also while it waits:
+  {"type": "want", "value": "opened"|"page"} on the WebSocket; without
+  it a viewer counts as before. The most wanted start goes first, and
+  a page of cameras leaves the last turns to the one that is opened.
+- A start whose viewers have all left is dropped and spends no turn; a
+  WebRTC viewer that left meanwhile is removed at once.
+- A Nest stream runs on for a minute after its last viewer left, so
+  going back to a camera needs no new start.
+---
+ internal/api/ws/ws.go            |  38 ++++++
+ internal/mp4/ws.go               |   2 +-
+ internal/nest/init.go            |   7 ++
+ internal/streams/add_consumer.go |  23 +++-
+ internal/streams/producer.go     |   4 +
+ internal/streams/stream.go       |   5 +
+ internal/streams/want.go         | 105 ++++++++++++++++
+ internal/streams/want_test.go    | 148 ++++++++++++++++++++++
+ internal/webrtc/webrtc.go        |   7 +-
+ pkg/core/track.go                |   2 +
+ pkg/core/want.go                 |  24 ++++
+ pkg/nest/api.go                  | 106 ++--------------
+ pkg/nest/client.go               |   2 +-
+ pkg/nest/limit_test.go           | 207 ++++++++++++++++++++++++++++---
+ pkg/nest/turns.go                | 192 ++++++++++++++++++++++++++++
+ 15 files changed, 754 insertions(+), 118 deletions(-)
+ create mode 100644 internal/streams/want.go
+ create mode 100644 internal/streams/want_test.go
+ create mode 100644 pkg/core/want.go
+ create mode 100644 pkg/nest/turns.go
+
+diff --git a/internal/api/ws/ws.go b/internal/api/ws/ws.go
+index 02c2f90..65a13f4 100644
+--- a/internal/api/ws/ws.go
++++ b/internal/api/ws/ws.go
+@@ -7,10 +7,13 @@ import (
+ 	"net/url"
+ 	"strings"
+ 	"sync"
++	"sync/atomic"
+ 	"time"
+ 
+ 	"github.com/AlexxIT/go2rtc/internal/api"
+ 	"github.com/AlexxIT/go2rtc/internal/app"
++	"github.com/AlexxIT/go2rtc/internal/streams"
++	"github.com/AlexxIT/go2rtc/pkg/core"
+ 	"github.com/AlexxIT/go2rtc/pkg/creds"
+ 	"github.com/gorilla/websocket"
+ 	"github.com/rs/zerolog"
+@@ -130,6 +133,12 @@ func apiWS(w http.ResponseWriter, r *http.Request) {
+ 
+ 		log.Trace().Str("type", msg.Type).Msg("[api] ws msg")
+ 
++		// how much this viewer needs its stream (here, not in a handler's goroutine: it comes before the offer)
++		if msg.Type == "want" {
++			tr.setWant(msg.String())
++			continue
++		}
++
+ 		if handler := wsHandlers[msg.Type]; handler != nil {
+ 			go func() {
+ 				if err = handler(tr, msg); err != nil {
+@@ -157,6 +166,32 @@ type Transport struct {
+ 	onChange func()
+ 	onWrite  func(msg any) error
+ 	onClose  []func()
++
++	want atomic.Int32
++	gone atomic.Bool
++}
++
++func (t *Transport) setWant(value string) {
++	switch value {
++	case "opened":
++		t.want.Store(int32(core.WantOpened))
++	case "page":
++		t.want.Store(int32(core.WantPage))
++	default:
++		t.want.Store(int32(core.WantViewer))
++	}
++	streams.WantChanged()
++}
++
++// Want - how much the viewer at the other end needs the stream it asked for; WantNobody once it has left.
++func (t *Transport) Want() core.Want {
++	if t.gone.Load() {
++		return core.WantNobody
++	}
++	if want := core.Want(t.want.Load()); want != core.WantNobody {
++		return want
++	}
++	return core.WantViewer
+ }
+ 
+ func (t *Transport) OnWrite(f func(msg any) error) {
+@@ -175,6 +210,9 @@ func (t *Transport) Write(msg any) {
+ }
+ 
+ func (t *Transport) Close() {
++	t.gone.Store(true)
++	streams.WantChanged()
++
+ 	t.mx.Lock()
+ 	for _, f := range t.onClose {
+ 		f()
+diff --git a/internal/mp4/ws.go b/internal/mp4/ws.go
+index 413ed44..c55ee91 100644
+--- a/internal/mp4/ws.go
++++ b/internal/mp4/ws.go
+@@ -28,7 +28,7 @@ func handlerWSMSE(tr *ws.Transport, msg *ws.Message) error {
+ 	cons.Reinit = true
+ 	cons.WithRequest(tr.Request)
+ 
+-	if err := stream.AddConsumer(cons); err != nil {
++	if err := stream.AddConsumerWant(cons, tr.Want); err != nil {
+ 		log.Debug().Err(err).Msg("[mp4] add consumer")
+ 		return err
+ 	}
+diff --git a/internal/nest/init.go b/internal/nest/init.go
+index 8289af7..c107313 100644
+--- a/internal/nest/init.go
++++ b/internal/nest/init.go
+@@ -3,6 +3,7 @@ package nest
+ import (
+ 	"net/http"
+ 	"strings"
++	"time"
+ 
+ 	"github.com/AlexxIT/go2rtc/internal/api"
+ 	"github.com/AlexxIT/go2rtc/internal/streams"
+@@ -15,6 +16,12 @@ func Init() {
+ 		return nest.Dial(source)
+ 	})
+ 
++	// Google allows few stream starts a minute: the camera somebody opened goes first, and a camera keeps running for a
++	// minute after its last viewer left, so going back to it starts nothing.
++	nest.Wanted = streams.Wanted
++	streams.WantChanged = nest.Reconsider
++	streams.Linger("nest", time.Minute)
++
+ 	api.HandleFunc("api/nest", apiNest)
+ }
+ 
+diff --git a/internal/streams/add_consumer.go b/internal/streams/add_consumer.go
+index df0f42e..2a58efd 100644
+--- a/internal/streams/add_consumer.go
++++ b/internal/streams/add_consumer.go
+@@ -10,16 +10,22 @@ import (
+ )
+ 
+ func (s *Stream) AddConsumer(cons core.Consumer) (err error) {
+-	return s.addConsumer(cons, cons.GetMedias(), true)
++	return s.addConsumer(cons, cons.GetMedias(), func() core.Want { return core.WantViewer })
++}
++
++// AddConsumerWant - AddConsumer for a viewer that can say how much it needs the stream, also while it waits for it.
++func (s *Stream) AddConsumerWant(cons core.Consumer, want func() core.Want) (err error) {
++	return s.addConsumer(cons, cons.GetMedias(), want)
+ }
+ 
+ // AddConsumerMedias - match new medias of already added consumer.
+ // For example, after WebRTC renegotiation (enable two-way audio).
+ func (s *Stream) AddConsumerMedias(cons core.Consumer, medias []*core.Media) (err error) {
+-	return s.addConsumer(cons, medias, false)
++	return s.addConsumer(cons, medias, nil)
+ }
+ 
+-func (s *Stream) addConsumer(cons core.Consumer, consMedias []*core.Media, isNew bool) (err error) {
++// addConsumer - want is nil for a consumer that was added before.
++func (s *Stream) addConsumer(cons core.Consumer, consMedias []*core.Media, want func() core.Want) (err error) {
+ 	// support for multiple simultaneous pending from different consumers
+ 	consN := s.pending.Add(1) - 1
+ 
+@@ -28,6 +34,11 @@ func (s *Stream) addConsumer(cons core.Consumer, consMedias []*core.Media, isNew
+ 	prods := slices.Clone(s.producers)
+ 	s.mu.Unlock()
+ 
++	var wish *wish
++	if want != nil {
++		wish = addWish(cons, prods, want)
++	}
++
+ 	var prodErrors = make([]error, len(prods))
+ 	var prodMedias []*core.Media
+ 	var prodStarts []*Producer
+@@ -129,11 +140,15 @@ func (s *Stream) addConsumer(cons core.Consumer, consMedias []*core.Media, isNew
+ 		s.stopProducers()
+ 	}
+ 
++	if wish != nil {
++		wish.done(len(prodStarts) > 0)
++	}
++
+ 	if len(prodStarts) == 0 {
+ 		return formatError(consMedias, prodMedias, prodErrors)
+ 	}
+ 
+-	if isNew {
++	if want != nil {
+ 		s.mu.Lock()
+ 		s.consumers = append(s.consumers, cons)
+ 		s.mu.Unlock()
+diff --git a/internal/streams/producer.go b/internal/streams/producer.go
+index b574fd5..978280f 100644
+--- a/internal/streams/producer.go
++++ b/internal/streams/producer.go
+@@ -34,6 +34,7 @@ type Producer struct {
+ 	state    state
+ 	mu       sync.Mutex
+ 	workerID int
++	idle     time.Time // since when nobody watches it (see Linger)
+ }
+ 
+ const SourceTemplate = "{input}"
+@@ -96,6 +97,8 @@ func (p *Producer) GetTrack(media *core.Media, codec *core.Codec) (*core.Receive
+ 		return nil, errors.New("get track from none state")
+ 	}
+ 
++	p.idle = time.Time{}
++
+ 	for _, track := range p.receivers {
+ 		if track.Codec == codec {
+ 			return track, nil
+@@ -274,4 +277,5 @@ func (p *Producer) stop() {
+ 	p.state = stateNone
+ 	p.receivers = nil
+ 	p.senders = nil
++	p.idle = time.Time{}
+ }
+diff --git a/internal/streams/stream.go b/internal/streams/stream.go
+index 984c73e..7a0e58d 100644
+--- a/internal/streams/stream.go
++++ b/internal/streams/stream.go
+@@ -63,6 +63,7 @@ func (s *Stream) SetSource(source string) {
+ 
+ func (s *Stream) RemoveConsumer(cons core.Consumer) {
+ 	_ = cons.Stop()
++	dropWish(cons)
+ 
+ 	s.mu.Lock()
+ 	for i, consumer := range s.consumers {
+@@ -113,6 +114,10 @@ producers:
+ 				continue producers
+ 			}
+ 		}
++		// (a viewer that comes just now: its AddConsumer looks at the producers again)
++		if s.pending.Load() > 0 || producer.linger(s.stopProducers) {
++			continue
++		}
+ 		producer.stop()
+ 	}
+ 	s.mu.Unlock()
+diff --git a/internal/streams/want.go b/internal/streams/want.go
+new file mode 100644
+index 0000000..abe7dc9
+--- /dev/null
++++ b/internal/streams/want.go
+@@ -0,0 +1,105 @@
++package streams
++
++import (
++	"slices"
++	"strings"
++	"sync"
++	"time"
++
++	"github.com/AlexxIT/go2rtc/pkg/core"
++)
++
++// wish is one consumer and how much it needs the sources of its stream.
++type wish struct {
++	cons    core.Consumer
++	urls    []string
++	get     func() core.Want
++	waiting bool // not added yet: its source is still starting
++}
++
++// A lock of its own: a source that waits to start holds its producer's lock and asks here who it waits for.
++var (
++	wishes   = map[*wish]struct{}{}
++	wishesMu sync.Mutex
++)
++
++// WantChanged is called when a viewer came, left or needs its source more or less than before.
++var WantChanged = func() {}
++
++func addWish(cons core.Consumer, prods []*Producer, get func() core.Want) *wish {
++	w := &wish{cons: cons, get: get, waiting: true}
++	for _, prod := range prods {
++		w.urls = append(w.urls, prod.url)
++	}
++	wishesMu.Lock()
++	wishes[w] = struct{}{}
++	wishesMu.Unlock()
++	WantChanged()
++	return w
++}
++
++// done: the consumer was added (it is playing now), or not.
++func (w *wish) done(added bool) {
++	wishesMu.Lock()
++	w.waiting = false
++	if !added {
++		delete(wishes, w)
++	}
++	wishesMu.Unlock()
++}
++
++func dropWish(cons core.Consumer) {
++	wishesMu.Lock()
++	for w := range wishes {
++		if w.cons == cons {
++			delete(wishes, w)
++		}
++	}
++	wishesMu.Unlock()
++}
++
++// Wanted is the most that any viewer of this source needs it.
++func Wanted(url string) core.Want {
++	wishesMu.Lock()
++	defer wishesMu.Unlock()
++
++	most := core.WantNobody
++	for w := range wishes {
++		if !slices.Contains(w.urls, url) {
++			continue
++		}
++		want := w.get()
++		// a WebRTC viewer that plays closes its WebSocket: only one that still waits has left with it
++		if want == core.WantNobody && !w.waiting {
++			want = core.WantPage
++		}
++		most = max(most, want)
++	}
++	return most
++}
++
++var lingers = map[string]time.Duration{}
++
++// Linger keeps sources of this scheme running for d after their last viewer left, so a viewer who comes back in that
++// time needs no new start.
++func Linger(scheme string, d time.Duration) {
++	lingers[scheme] = d
++}
++
++// linger reports whether a source without viewers keeps running for now; again is called when its time is up.
++func (p *Producer) linger(again func()) bool {
++	p.mu.Lock()
++	defer p.mu.Unlock()
++
++	scheme, _, _ := strings.Cut(p.url, ":")
++	d := lingers[scheme]
++	if d == 0 || p.state != stateStart {
++		return false
++	}
++	if p.idle.IsZero() {
++		p.idle = time.Now()
++		time.AfterFunc(d, again)
++		return true
++	}
++	return time.Since(p.idle) < d
++}
+diff --git a/internal/streams/want_test.go b/internal/streams/want_test.go
+new file mode 100644
+index 0000000..d8581c6
+--- /dev/null
++++ b/internal/streams/want_test.go
+@@ -0,0 +1,148 @@
++package streams
++
++import (
++	"errors"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"github.com/AlexxIT/go2rtc/pkg/core"
++	"github.com/stretchr/testify/require"
++)
++
++// fakeSource is a camera: it plays until it is stopped.
++type fakeSource struct {
++	core.Connection
++	done chan struct{}
++}
++
++func newSource() *fakeSource {
++	return &fakeSource{done: make(chan struct{}), Connection: core.Connection{Medias: []*core.Media{{
++		Kind: core.KindVideo, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{{Name: core.CodecH264, ClockRate: 90000}},
++	}}}}
++}
++func (f *fakeSource) Start() error { <-f.done; return nil }
++func (f *fakeSource) Stop() error  { close(f.done); return nil }
++
++type fakeViewer struct {
++	core.Connection
++}
++
++func newViewer() *fakeViewer {
++	return &fakeViewer{Connection: core.Connection{Medias: []*core.Media{{
++		Kind: core.KindVideo, Direction: core.DirectionSendonly, Codecs: []*core.Codec{{Name: core.CodecH264, ClockRate: 90000}},
++	}}}}
++}
++func (f *fakeViewer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiver) error {
++	sender := core.NewSender(media, track.Codec)
++	sender.Handler = func(*core.Packet) {}
++	sender.HandleRTP(track)
++	f.Senders = append(f.Senders, sender)
++	return nil
++}
++
++func want(w core.Want) func() core.Want { return func() core.Want { return w } }
++
++func TestWanted(t *testing.T) {
++	gate := make(chan error)
++	HandleFunc("wanted", func(string) (core.Producer, error) {
++		if err := <-gate; err != nil {
++			return nil, err
++		}
++		return newSource(), nil
++	})
++	var changed atomic.Int32
++	WantChanged = func() { changed.Add(1) }
++	defer func() { WantChanged = func() {} }()
++
++	const url = "wanted:cam"
++	s := NewStream(url)
++	require.Equal(t, core.WantNobody, Wanted(url))
++
++	// a card of a page waits for the camera, then somebody opens it: both wait for the same start
++	page, opened := atomic.Int32{}, newViewer()
++	page.Store(int32(core.WantPage))
++	pageViewer := newViewer()
++	errs := make(chan error, 2)
++	go func() {
++		errs <- s.AddConsumerWant(pageViewer, func() core.Want { return core.Want(page.Load()) })
++	}()
++	require.Eventually(t, func() bool { return Wanted(url) == core.WantPage }, time.Second, time.Millisecond)
++	go func() { errs <- s.AddConsumerWant(opened, want(core.WantOpened)) }()
++	require.Eventually(t, func() bool { return Wanted(url) == core.WantOpened }, time.Second, time.Millisecond)
++	require.Equal(t, core.WantNobody, Wanted("wanted:other"))
++	require.GreaterOrEqual(t, changed.Load(), int32(2))
++
++	gate <- nil
++	require.NoError(t, <-errs)
++	require.NoError(t, <-errs)
++
++	// playing: the page's viewer has closed its WebSocket, and still counts
++	page.Store(int32(core.WantNobody))
++	s.RemoveConsumer(opened)
++	require.Equal(t, core.WantPage, Wanted(url))
++	s.RemoveConsumer(pageViewer)
++	require.Equal(t, core.WantNobody, Wanted(url))
++
++	// a start that fails leaves nothing behind
++	go func() { errs <- s.AddConsumer(newViewer()) }()
++	require.Eventually(t, func() bool { return Wanted(url) == core.WantViewer }, time.Second, time.Millisecond)
++	gate <- errors.New("no")
++	require.Error(t, <-errs)
++	require.Equal(t, core.WantNobody, Wanted(url))
++}
++
++func TestLinger(t *testing.T) {
++	var starts atomic.Int32
++	var src atomic.Pointer[fakeSource]
++	HandleFunc("linger", func(string) (core.Producer, error) {
++		starts.Add(1)
++		f := newSource()
++		src.Store(f)
++		return f, nil
++	})
++	const stay = 200 * time.Millisecond
++	Linger("linger", stay)
++	stopped := func(f *fakeSource) bool {
++		select {
++		case <-f.done:
++			return true
++		default:
++			return false
++		}
++	}
++
++	s := NewStream("linger:cam")
++	a := newViewer()
++	require.NoError(t, s.AddConsumer(a))
++	s.RemoveConsumer(a)
++	time.Sleep(stay / 2)
++	require.False(t, stopped(src.Load()), "runs on for a while without viewers")
++
++	// back in time: the same stream, and the time starts anew when that viewer leaves
++	b := newViewer()
++	require.NoError(t, s.AddConsumer(b))
++	require.Equal(t, int32(1), starts.Load())
++	time.Sleep(stay)
++	require.False(t, stopped(src.Load()), "watched: runs on")
++	s.RemoveConsumer(b)
++	time.Sleep(stay / 2)
++	require.False(t, stopped(src.Load()))
++	first := src.Load()
++	require.Eventually(t, func() bool { return stopped(first) }, 4*stay, 5*time.Millisecond)
++
++	// gone: the next viewer starts it again
++	c := newViewer()
++	require.NoError(t, s.AddConsumer(c))
++	require.Equal(t, int32(2), starts.Load())
++	s.RemoveConsumer(c)
++	second := src.Load()
++	require.Eventually(t, func() bool { return stopped(second) }, 4*stay, 5*time.Millisecond)
++
++	// other sources stop at once, as before
++	HandleFunc("plain", func(string) (core.Producer, error) { f := newSource(); src.Store(f); return f, nil })
++	p, d := NewStream("plain:cam"), newViewer()
++	require.NoError(t, p.AddConsumer(d))
++	p.RemoveConsumer(d)
++	require.True(t, stopped(src.Load()))
++}
+diff --git a/internal/webrtc/webrtc.go b/internal/webrtc/webrtc.go
+index 90d4f79..99750ab 100644
+--- a/internal/webrtc/webrtc.go
++++ b/internal/webrtc/webrtc.go
+@@ -216,11 +216,16 @@ func asyncHandler(tr *ws.Transport, msg *ws.Message) (err error) {
+ 	switch mode {
+ 	case core.ModePassiveConsumer:
+ 		// 2. AddConsumer, so we get new tracks
+-		if err = stream.AddConsumer(conn); err != nil {
++		if err = stream.AddConsumerWant(conn, tr.Want); err != nil {
+ 			log.Debug().Err(err).Msg("[webrtc] add consumer")
+ 			_ = conn.Close()
+ 			return err
+ 		}
++		// the viewer left while the stream was starting: nobody will answer, don't wait for that to time out
++		if tr.Want() == core.WantNobody {
++			stream.RemoveConsumer(conn)
++			return nil
++		}
+ 	case core.ModePassiveProducer:
+ 		stream.AddProducer(conn)
+ 	}
+diff --git a/pkg/core/track.go b/pkg/core/track.go
+index f363a9f..9e0a6f2 100644
+--- a/pkg/core/track.go
++++ b/pkg/core/track.go
+@@ -43,6 +43,8 @@ func (r *Receiver) WriteRTP(packet *rtp.Packet) {
+ 
+ // Deprecated: should be removed
+ func (r *Receiver) Senders() []*Sender {
++	r.mu.Lock()
++	defer r.mu.Unlock()
+ 	if len(r.childs) > 0 {
+ 		return []*Sender{{}}
+ 	} else {
+diff --git a/pkg/core/want.go b/pkg/core/want.go
+new file mode 100644
+index 0000000..7e401d4
+--- /dev/null
++++ b/pkg/core/want.go
+@@ -0,0 +1,24 @@
++package core
++
++// Want is how much the viewers of a source need it. A source that can start only so many streams a minute (Nest) starts
++// the most wanted first.
++type Want int32
++
++const (
++	WantNobody Want = iota // everyone who asked for it has left again
++	WantPage               // one of several cameras on a page
++	WantViewer             // anything else: a recording, an alert, another app
++	WantOpened             // the one camera a person opened
++)
++
++func (w Want) String() string {
++	switch w {
++	case WantNobody:
++		return "nobody"
++	case WantPage:
++		return "page"
++	case WantOpened:
++		return "opened"
++	}
++	return "viewer"
++}
+diff --git a/pkg/nest/api.go b/pkg/nest/api.go
+index 96e48d3..ee00025 100644
+--- a/pkg/nest/api.go
++++ b/pkg/nest/api.go
+@@ -4,7 +4,6 @@ import (
+ 	"bytes"
+ 	"encoding/json"
+ 	"errors"
+-	"fmt"
+ 	"log"
+ 	"net/http"
+ 	"net/url"
+@@ -28,6 +27,7 @@ type API struct {
+ 	StreamToken          string
+ 	StreamExtensionToken string
+ 
++	source      string // the stream's source URL: who waits for it, see Wanted
+ 	key         string // cache key (client id:secret:refresh token), to refresh Token
+ 	extendMu    sync.Mutex
+ 	extendTimer *time.Timer
+@@ -71,94 +71,6 @@ func shortID(id string) string {
+ 	return id
+ }
+ 
+-// Google allows 10 camera commands a minute for the whole home (devices.executeCommand: 10 QPM per project and user,
+-// all cameras together), and Home Assistant's own Google Nest integration spends from the same 10. Opening a page of
+-// five cameras and then another of five used them all: Google answered 429 to every start, and the cameras stayed on
+-// their snapshots (owner 2026-12-07). So every command takes a turn here: at most cmdBudget a minute, a stream start
+-// waits for its turn (up to startWait) instead of failing, and after a 429 nothing goes to Google until its minute is
+-// over (Google throttles "until the end of the minute that began with the first command").
+-const (
+-	cmdWindow = time.Minute
+-	cmdBudget = 8 // of Google's 10: two left for Home Assistant's own Nest integration
+-	// The longest a stream start waits for its turn: more than a minute, so a start never fails only because the last
+-	// minute's 8 turns are taken (the next one is at most a minute away). 45 s did (2026-12-07: two cameras gave up at
+-	// once with "next turn in 57s", and their cards sat on the snapshot for minutes of retries).
+-	startWait = cmdWindow + 10*time.Second
+-)
+-
+-var (
+-	cmdMu    sync.Mutex
+-	cmdTimes []time.Time // our commands in the last minute, oldest first
+-	cmdPause time.Time   // after a 429: no command before then
+-)
+-
+-// ErrRateLimited: no turn before the deadline.
+-var ErrRateLimited = errors.New("nest: rate limited")
+-
+-// takeTurn waits until a command may go to Google, or fails if that's after deadline. urgent (keeping a playing stream
+-// alive) goes at once and only counts: a camera that plays isn't dropped for one that hasn't started.
+-func takeTurn(deadline time.Time, urgent bool) error {
+-	_, err := takeTurnFor(deadline, urgent, "")
+-	return err
+-}
+-
+-// takeTurnFor is takeTurn that also says how many of the minute's turns are used (with this one), and logs a wait once
+-// for device who.
+-func takeTurnFor(deadline time.Time, urgent bool, who string) (int, error) {
+-	logged := false
+-	for {
+-		cmdMu.Lock()
+-		now := time.Now()
+-		i := 0
+-		for i < len(cmdTimes) && now.Sub(cmdTimes[i]) >= cmdWindow {
+-			i++
+-		}
+-		cmdTimes = cmdTimes[i:]
+-		var wait time.Duration
+-		switch {
+-		case urgent:
+-		case now.Before(cmdPause):
+-			wait = cmdPause.Sub(now)
+-		case len(cmdTimes) >= cmdBudget:
+-			wait = cmdTimes[0].Add(cmdWindow).Sub(now)
+-		}
+-		if wait <= 0 {
+-			cmdTimes = append(cmdTimes, now)
+-			n := len(cmdTimes)
+-			cmdMu.Unlock()
+-			return n, nil
+-		}
+-		cmdMu.Unlock()
+-		if now.Add(wait).After(deadline) {
+-			return 0, fmt.Errorf("%w (next turn in %s)", ErrRateLimited, wait.Round(time.Second))
+-		}
+-		if who != "" && !logged {
+-			logged = true
+-			log.Printf("[nest] Google's camera command limit: device %s waits %s for its turn", who, wait.Round(time.Second))
+-		}
+-		time.Sleep(wait + 50*time.Millisecond)
+-	}
+-}
+-
+-// rateLimited: Google said 429. Nothing more until the end of Google's minute: it began with the first command of the
+-// last minute (ours, or Home Assistant's if we sent none: then a whole minute).
+-func rateLimited() time.Duration {
+-	cmdMu.Lock()
+-	defer cmdMu.Unlock()
+-	now := time.Now()
+-	until := now.Add(cmdWindow)
+-	if len(cmdTimes) > 0 && now.Sub(cmdTimes[0]) < cmdWindow {
+-		until = cmdTimes[0].Add(cmdWindow + time.Second)
+-	}
+-	if until.Sub(now) < 5*time.Second {
+-		until = now.Add(5 * time.Second)
+-	}
+-	if until.After(cmdPause) {
+-		cmdPause = until
+-	}
+-	return time.Until(cmdPause).Round(time.Second)
+-}
+-
+ type Auth struct {
+ 	AccessToken string
+ }
+@@ -227,8 +139,8 @@ func NewAPI(clientID, clientSecret, refreshToken string) (*API, error) {
+ // expiry) and the extend timer must be per stream: with one shared API, each camera's GenerateWebRtcStream
+ // overwrote the last one's session, only one timer ever ran (and any camera stopping cancelled it), so every
+ // other camera's stream expired after 5 minutes and froze.
+-func (a *API) NewStream() *API {
+-	return &API{Token: a.Token, ExpiresAt: a.ExpiresAt, key: a.key}
++func (a *API) NewStream(source string) *API {
++	return &API{source: source, Token: a.Token, ExpiresAt: a.ExpiresAt, key: a.key}
+ }
+ 
+ func (a *API) GetDevices(projectID string) ([]DeviceInfo, error) {
+@@ -312,13 +224,17 @@ func (a *API) ExchangeSDP(projectID, deviceID, offer string) (string, error) {
+ 	// that 3 times: up to 6 minutes before a viewer saw an error.)
+ 	deadline := time.Now().Add(startWait)
+ 	for attempt := 1; ; attempt++ {
+-		n, err := takeTurnFor(deadline, false, shortID(deviceID))
++		n, want, err := takeTurnFor(deadline, a.source, shortID(deviceID))
++		if errors.Is(err, ErrNobodyWaits) {
++			log.Printf("[nest] stream start dropped: its viewers have left (device %s)", shortID(deviceID))
++			return "", err
++		}
+ 		if err != nil {
+ 			log.Printf("[nest] stream start waits too long: %v (device %s)", err, shortID(deviceID))
+ 			return "", err
+ 		}
+ 		// every start, so a burst can be traced (Google allows 10 commands a minute for the whole home)
+-		log.Printf("[nest] stream start (device %s, %d of %d this minute)", shortID(deviceID), n, cmdBudget)
++		log.Printf("[nest] stream start (device %s, %d of %d this minute, %s)", shortID(deviceID), n, turnsFor(want), want)
+ 		req, err := http.NewRequest("POST", uri, bytes.NewReader(b))
+ 		if err != nil {
+ 			return "", err
+@@ -451,7 +367,7 @@ func (a *API) ExtendStream() error {
+ 
+ 	req.Header.Set("Authorization", "Bearer "+a.Token)
+ 
+-	_ = takeTurn(time.Now(), true) // counts; never waits (the stream is playing)
++	countTurn() // it never waits: the stream is playing
+ 	client := httpAPI
+ 	res, err := client.Do(req)
+ 	if err != nil {
+@@ -508,7 +424,7 @@ func (a *API) GenerateRtspStream(projectID, deviceID string) (string, error) {
+ 
+ 	req.Header.Set("Authorization", "Bearer "+a.Token)
+ 
+-	if err := takeTurn(time.Now().Add(startWait), false); err != nil {
++	if _, _, err := takeTurnFor(time.Now().Add(startWait), a.source, shortID(deviceID)); err != nil {
+ 		return "", err
+ 	}
+ 	client := httpAPI
+diff --git a/pkg/nest/client.go b/pkg/nest/client.go
+index 5bc8732..cf428f4 100644
+--- a/pkg/nest/client.go
++++ b/pkg/nest/client.go
+@@ -51,7 +51,7 @@ func Dial(rawURL string) (core.Producer, error) {
+ 	}
+ 
+ 	// The login is shared; the stream's session and extend timer are its own.
+-	nestAPI = nestAPI.NewStream()
++	nestAPI = nestAPI.NewStream(rawURL)
+ 
+ 	protocols := strings.Split(query.Get("protocols"), ",")
+ 	if len(protocols) > 0 && protocols[0] == "RTSP" {
+diff --git a/pkg/nest/limit_test.go b/pkg/nest/limit_test.go
+index 0117432..0e282e7 100644
+--- a/pkg/nest/limit_test.go
++++ b/pkg/nest/limit_test.go
+@@ -2,24 +2,44 @@ package nest
+ 
+ import (
+ 	"errors"
++	"slices"
++	"sync"
+ 	"testing"
+ 	"time"
++
++	"github.com/AlexxIT/go2rtc/pkg/core"
+ )
+ 
+ func resetTurns() {
+ 	cmdMu.Lock()
+-	cmdTimes, cmdPause = nil, time.Time{}
++	cmdTimes, cmdPause, cmdLine = nil, time.Time{}, nil
++	cmdMu.Unlock()
++	Wanted = func(string) core.Want { return core.WantViewer }
++}
++
++func takeTurn(deadline time.Time) error {
++	_, _, err := takeTurnFor(deadline, "", "")
++	return err
++}
++
++// used makes the last minute one with n commands, the oldest of them that long ago.
++func used(n int, ago time.Duration) {
++	cmdMu.Lock()
++	cmdTimes = nil
++	for i := 0; i < n; i++ {
++		cmdTimes = append(cmdTimes, time.Now().Add(-ago))
++	}
+ 	cmdMu.Unlock()
+ }
+ 
+ func TestTurnsBudget(t *testing.T) {
+ 	resetTurns()
+-	for i := 0; i < cmdBudget; i++ {
+-		if err := takeTurn(time.Now(), false); err != nil {
++	for i := 0; i < cmdViewer; i++ {
++		if err := takeTurn(time.Now()); err != nil {
+ 			t.Fatalf("turn %d: %v", i+1, err)
+ 		}
+ 	}
+-	if err := takeTurn(time.Now().Add(time.Second), false); !errors.Is(err, ErrRateLimited) {
++	if err := takeTurn(time.Now().Add(100 * time.Millisecond)); !errors.Is(err, ErrRateLimited) {
+ 		t.Fatalf("over budget: want ErrRateLimited, got %v", err)
+ 	}
+ }
+@@ -28,12 +48,12 @@ func TestTurnWaitsForTheOldestToAgeOut(t *testing.T) {
+ 	resetTurns()
+ 	old := time.Now().Add(-cmdWindow + 300*time.Millisecond)
+ 	cmdMu.Lock()
+-	for i := 0; i < cmdBudget; i++ {
++	for i := 0; i < cmdViewer; i++ {
+ 		cmdTimes = append(cmdTimes, old)
+ 	}
+ 	cmdMu.Unlock()
+ 	start := time.Now()
+-	if err := takeTurn(time.Now().Add(3*time.Second), false); err != nil {
++	if err := takeTurn(time.Now().Add(3 * time.Second)); err != nil {
+ 		t.Fatal(err)
+ 	}
+ 	if d := time.Since(start); d < 250*time.Millisecond || d > 2*time.Second {
+@@ -45,17 +65,15 @@ func TestUrgentNeverWaits(t *testing.T) {
+ 	resetTurns()
+ 	cmdMu.Lock()
+ 	cmdPause = time.Now().Add(time.Minute)
+-	for i := 0; i < cmdBudget; i++ {
++	for i := 0; i < cmdViewer; i++ {
+ 		cmdTimes = append(cmdTimes, time.Now())
+ 	}
+ 	cmdMu.Unlock()
+-	if err := takeTurn(time.Now(), true); err != nil {
+-		t.Fatalf("urgent: %v", err)
+-	}
++	countTurn()
+ 	cmdMu.Lock()
+ 	n := len(cmdTimes)
+ 	cmdMu.Unlock()
+-	if n != cmdBudget+1 {
++	if n != cmdViewer+1 {
+ 		t.Fatalf("urgent not counted: %d", n)
+ 	}
+ }
+@@ -69,7 +87,7 @@ func TestRateLimitedPausesUntilGooglesMinuteEnds(t *testing.T) {
+ 	if w < 19*time.Second || w > 23*time.Second {
+ 		t.Fatalf("pause %s, want about 21 s (the first command's minute + 1 s)", w)
+ 	}
+-	if err := takeTurn(time.Now().Add(5*time.Second), false); !errors.Is(err, ErrRateLimited) {
++	if err := takeTurn(time.Now().Add(100 * time.Millisecond)); !errors.Is(err, ErrRateLimited) {
+ 		t.Fatalf("paused: want ErrRateLimited, got %v", err)
+ 	}
+ 	resetTurns()
+@@ -88,13 +106,170 @@ func TestStartWaitsOutAFullMinute(t *testing.T) {
+ 
+ // takeTurnFor counts the turns used this minute.
+ func TestTakeTurnForCounts(t *testing.T) {
+-	cmdMu.Lock()
+-	cmdTimes, cmdPause = nil, time.Time{}
+-	cmdMu.Unlock()
++	resetTurns()
+ 	for want := 1; want <= 3; want++ {
+-		n, err := takeTurnFor(time.Now(), false, "x")
++		n, _, err := takeTurnFor(time.Now(), "", "x")
+ 		if err != nil || n != want {
+ 			t.Fatalf("turn %d: got %d, %v", want, n, err)
+ 		}
+ 	}
+ }
++
++// wants makes Wanted answer from a map that a test can change.
++func wants(m map[string]core.Want) (set func(source string, want core.Want)) {
++	var mu sync.Mutex
++	Wanted = func(source string) core.Want {
++		mu.Lock()
++		defer mu.Unlock()
++		return m[source]
++	}
++	return func(source string, want core.Want) {
++		mu.Lock()
++		m[source] = want
++		mu.Unlock()
++		Reconsider()
++	}
++}
++
++var starts sync.WaitGroup
++
++// leave makes everyone who still waits leave the line, and waits for that.
++func leave() {
++	cmdMu.Lock()
++	Wanted = func(string) core.Want { return core.WantNobody }
++	cmdMu.Unlock()
++	Reconsider()
++	starts.Wait()
++	resetTurns()
++}
++
++// start takes a turn for source in the background and sends its name when it has it, or the error.
++func start(source string, got chan<- string) {
++	starts.Add(1)
++	go func() {
++		defer starts.Done()
++		if _, _, err := takeTurnFor(time.Now().Add(5*time.Second), source, ""); err != nil {
++			got <- source + ": " + err.Error()
++		} else {
++			got <- source
++		}
++	}()
++	for {
++		cmdMu.Lock()
++		in := slices.ContainsFunc(cmdLine, func(w *waiter) bool { return w.source == source })
++		cmdMu.Unlock()
++		if in || len(got) > 0 {
++			return
++		}
++		time.Sleep(time.Millisecond)
++	}
++}
++
++func next(t *testing.T, got <-chan string) string {
++	t.Helper()
++	select {
++	case s := <-got:
++		return s
++	case <-time.After(2 * time.Second):
++		t.Fatal("nobody got a turn")
++		return ""
++	}
++}
++
++func none(t *testing.T, got <-chan string) {
++	t.Helper()
++	select {
++	case s := <-got:
++		t.Fatalf("%s got a turn", s)
++	case <-time.After(150 * time.Millisecond):
++	}
++}
++
++// Two pages of five cameras: the second page's last three wait, and the camera that is opened then starts at once.
++func TestOpenedCameraNeverWaitsForAPage(t *testing.T) {
++	resetTurns()
++	defer leave()
++	set := wants(map[string]core.Want{"cam1": core.WantPage, "cam2": core.WantPage, "door": core.WantOpened})
++	used(cmdPage, 2*time.Second)
++	got := make(chan string, 9)
++	start("cam2", got)
++	start("cam1", got)
++	none(t, got)
++	set("cam1", core.WantOpened) // it was waiting in the page: now it is the one somebody opened
++	if s := next(t, got); s != "cam1" {
++		t.Fatalf("%s went first", s)
++	}
++	start("door", got) // and two more can be opened in the same minute
++	if s := next(t, got); s != "door" {
++		t.Fatalf("%s went first", s)
++	}
++	none(t, got) // the page still waits
++}
++
++func TestMostWantedFirst(t *testing.T) {
++	resetTurns()
++	defer leave()
++	wants(map[string]core.Want{"page1": core.WantPage, "page2": core.WantPage, "record": core.WantViewer, "open": core.WantOpened})
++	cmdMu.Lock()
++	cmdPause = time.Now().Add(300 * time.Millisecond) // nobody may go yet
++	cmdMu.Unlock()
++	order := make([]string, 5)
++	for _, source := range []string{"page1", "page2", "record", "open"} {
++		starts.Add(1)
++		go func() {
++			defer starts.Done()
++			if n, _, err := takeTurnFor(time.Now().Add(5*time.Second), source, ""); err == nil {
++				order[n] = source
++			}
++		}()
++		for { // in the line before the next one comes
++			cmdMu.Lock()
++			in := slices.ContainsFunc(cmdLine, func(w *waiter) bool { return w.source == source })
++			cmdMu.Unlock()
++			if in {
++				break
++			}
++			time.Sleep(time.Millisecond)
++		}
++	}
++	starts.Wait()
++	if want := []string{"", "open", "record", "page1", "page2"}; !slices.Equal(order, want) {
++		t.Fatalf("got %v, want %v", order[1:], want[1:])
++	}
++}
++
++// A start whose viewers all left spends no turn.
++func TestNobodyWaits(t *testing.T) {
++	resetTurns()
++	defer leave()
++	set := wants(map[string]core.Want{"cam2": core.WantPage})
++	used(cmdPage, 2*time.Second)
++	got := make(chan string, 1)
++	start("cam2", got)
++	none(t, got)
++	set("cam2", core.WantNobody)
++	if s := next(t, got); s != "cam2: "+ErrNobodyWaits.Error() {
++		t.Fatal(s)
++	}
++	cmdMu.Lock()
++	n := len(cmdTimes)
++	cmdMu.Unlock()
++	if n != cmdPage {
++		t.Fatalf("%d turns used, want %d", n, cmdPage)
++	}
++}
++
++// All of Google's turns taken: even the opened camera waits, for the first one that comes free.
++func TestOpenedWaitsForGoogle(t *testing.T) {
++	resetTurns()
++	defer leave()
++	wants(map[string]core.Want{"open": core.WantOpened, "cam2": core.WantPage})
++	used(cmdOpened, cmdWindow-400*time.Millisecond)
++	got := make(chan string, 2)
++	start("cam2", got)
++	start("open", got)
++	none(t, got)
++	if s := next(t, got); s != "open" {
++		t.Fatalf("%s went first", s)
++	}
++}
+diff --git a/pkg/nest/turns.go b/pkg/nest/turns.go
+new file mode 100644
+index 0000000..9732665
+--- /dev/null
++++ b/pkg/nest/turns.go
+@@ -0,0 +1,192 @@
++package nest
++
++import (
++	"errors"
++	"fmt"
++	"log"
++	"slices"
++	"sync"
++	"time"
++
++	"github.com/AlexxIT/go2rtc/pkg/core"
++)
++
++// Google allows 10 camera commands a minute for the whole home (devices.executeCommand: 10 QPM per project and user,
++// all cameras together), and Home Assistant's own Google Nest integration spends from the same 10. Opening a page of
++// five cameras and then another of five used them all: Google answered 429 to every start, and the cameras stayed on
++// their snapshots. So every command takes a turn here, and after a 429 nothing goes to Google until its minute is over
++// (Google throttles "until the end of the minute that began with the first command").
++//
++// The turns are few, so the most wanted stream starts first, and a page of cameras can't take the last ones: a camera
++// that somebody opens always finds a few. Who wants a stream can change while it waits: opening a camera that waits in
++// a page brings it to the front, and one that nobody waits for any more leaves the line.
++const (
++	cmdWindow = time.Minute
++	cmdOpened = 10 // for the camera somebody opened: all that Google allows
++	cmdViewer = 8  // for recordings, alerts, other apps: two left for Home Assistant's own Nest integration
++	cmdPage   = 7  // for the cameras of a page
++	// The longest a stream start waits for its turn: more than a minute, so a start never fails only because the last
++	// minute's turns are taken (the next one is at most a minute away). 45 s did: two cameras gave up at once with "next
++	// turn in 57s", and their cards sat on the snapshot for minutes of retries.
++	startWait = cmdWindow + 10*time.Second
++)
++
++func turnsFor(want core.Want) int {
++	switch want {
++	case core.WantOpened:
++		return cmdOpened
++	case core.WantViewer:
++		return cmdViewer
++	}
++	return cmdPage
++}
++
++// waiter is a stream start in the line.
++type waiter struct {
++	source string
++}
++
++var (
++	cmdMu    sync.Mutex
++	cmdTimes []time.Time // our commands in the last minute, oldest first
++	cmdPause time.Time   // after a 429: no command before then
++	cmdLine  []*waiter   // stream starts that wait for their turn, oldest first
++	cmdNews  = make(chan struct{})
++)
++
++// Wanted tells how much the viewers of a source (its URL) need it now.
++var Wanted = func(source string) core.Want { return core.WantViewer }
++
++// ErrRateLimited: no turn before the deadline.
++var ErrRateLimited = errors.New("nest: rate limited")
++
++// ErrNobodyWaits: everyone who asked for the stream left before its turn came.
++var ErrNobodyWaits = errors.New("nest: nobody waits for this stream any more")
++
++// Reconsider looks at the line again: call it when what Wanted says may have changed.
++func Reconsider() {
++	cmdMu.Lock()
++	news()
++	cmdMu.Unlock()
++}
++
++// news wakes everyone in the line; with cmdMu held.
++func news() {
++	close(cmdNews)
++	cmdNews = make(chan struct{})
++}
++
++// turnsUsed forgets what is older than a minute and returns how many turns are used; with cmdMu held.
++func turnsUsed(now time.Time) int {
++	i := 0
++	for i < len(cmdTimes) && now.Sub(cmdTimes[i]) >= cmdWindow {
++		i++
++	}
++	cmdTimes = cmdTimes[i:]
++	return len(cmdTimes)
++}
++
++// countTurn is for a command that can't wait (keeping a playing stream alive): it goes at once and only counts.
++func countTurn() {
++	cmdMu.Lock()
++	now := time.Now()
++	turnsUsed(now)
++	cmdTimes = append(cmdTimes, now)
++	cmdMu.Unlock()
++}
++
++// takeTurnFor waits until the source's stream may start, or fails at the deadline. It returns how many of the minute's
++// turns are used (with this one) and for whom it starts. A wait is logged once for device who.
++func takeTurnFor(deadline time.Time, source, who string) (int, core.Want, error) {
++	me := &waiter{source: source}
++
++	cmdMu.Lock()
++	cmdLine = append(cmdLine, me)
++	cmdMu.Unlock()
++
++	defer func() {
++		cmdMu.Lock()
++		cmdLine = slices.DeleteFunc(cmdLine, func(w *waiter) bool { return w == me })
++		news() // whoever comes next
++		cmdMu.Unlock()
++	}()
++
++	logged := false
++	for {
++		cmdMu.Lock()
++		now := time.Now()
++		want := Wanted(source)
++		if want == core.WantNobody {
++			cmdMu.Unlock()
++			return 0, want, ErrNobodyWaits
++		}
++
++		var wait time.Duration
++		used, turns := turnsUsed(now), turnsFor(want)
++		if now.Before(cmdPause) {
++			wait = cmdPause.Sub(now)
++		} else if used >= turns {
++			wait = cmdTimes[used-turns].Add(cmdWindow).Sub(now)
++		}
++
++		if wait <= 0 && me.first(want) {
++			cmdTimes = append(cmdTimes, now)
++			cmdMu.Unlock()
++			return used + 1, want, nil
++		}
++		changed := cmdNews
++		cmdMu.Unlock()
++
++		left := deadline.Sub(now)
++		if left <= 0 {
++			return 0, want, fmt.Errorf("%w (next turn in %s)", ErrRateLimited, wait.Round(time.Second))
++		}
++		if who != "" && !logged && wait > 0 {
++			logged = true
++			log.Printf("[nest] Google's camera command limit: device %s (%s) waits %s for its turn", who, want, wait.Round(time.Second))
++		}
++		if wait <= 0 {
++			wait = time.Second // somebody goes first and says so when done
++		}
++		timer := time.NewTimer(min(wait+50*time.Millisecond, left))
++		select {
++		case <-changed:
++		case <-timer.C:
++		}
++		timer.Stop()
++	}
++}
++
++// first: nobody in the line is more wanted, or as much and waiting for longer. With cmdMu held.
++func (w *waiter) first(want core.Want) bool {
++	before := true
++	for _, other := range cmdLine {
++		if other == w {
++			before = false
++			continue
++		}
++		if o := Wanted(other.source); o > want || (o == want && before) {
++			return false
++		}
++	}
++	return true
++}
++
++// rateLimited: Google said 429. Nothing more until the end of Google's minute: it began with the first command of the
++// last minute (ours, or Home Assistant's if we sent none: then a whole minute).
++func rateLimited() time.Duration {
++	cmdMu.Lock()
++	defer cmdMu.Unlock()
++	now := time.Now()
++	until := now.Add(cmdWindow)
++	if len(cmdTimes) > 0 && now.Sub(cmdTimes[0]) < cmdWindow {
++		until = cmdTimes[0].Add(cmdWindow + time.Second)
++	}
++	if until.Sub(now) < 5*time.Second {
++		until = now.Add(5 * time.Second)
++	}
++	if until.After(cmdPause) {
++		cmdPause = until
++	}
++	return time.Until(cmdPause).Round(time.Second)
++}

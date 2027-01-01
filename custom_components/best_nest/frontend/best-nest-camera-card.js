@@ -44,7 +44,19 @@ function bestNestCameraConfig(camera, name) {
            // nothing remembered: every camera opens at 1x. Pinch still zooms; drag moves a zoomed picture.
            digital_ptz: { touch_tap_drag_zoom: false, mouse_wheel_zoom: false, persist: false } };
 }
-window.bestNestCameraConfig = bestNestCameraConfig;   // for other cards that open a camera (e.g. a floor plan)
+// for other cards that open a camera (e.g. a floor plan)
+window.bestNestCameraConfig = (camera, name) => ({ ...bestNestCameraConfig(camera, name), want: "opened" });
+
+// How much a camera is wanted. Google allows only 10 stream starts a minute for the whole home, and the add-on's go2rtc
+// starts the most wanted first: "opened" (the one somebody opened: it also gets the turns kept free for that), then
+// recordings and everything that says nothing, then "page" (one of several cameras on a page). Said on the card's own
+// connection, also while it waits; another go2rtc ignores it.
+function want(el, how) {
+  if (!el) return;
+  el.__bnWant = how;
+  if (el.ws && el.ws.readyState === 1 && el.send) el.send({ type: "want", value: how });
+}
+window.bestNestWant = want;
 
 // Diagnostics, only when asked for (open a page with "bndebug=1" in its address): every camera card's video state goes
 // to Home Assistant as best_nest_debug events every 2 s for 3 minutes, to see on a phone what a desktop can't show.
@@ -102,6 +114,30 @@ class BestNestCameraCard extends HTMLElement {
     if (this._inner) this._inner.hass = h;
     if (!this.c.shape && !this._measured) this._measure();
   }
+  // For a page of several cameras. want: see above. wait(): show the last picture, start nothing yet. start(): go.
+  // leave(): out of sight; a camera that plays plays on, one that is still connecting stops asking.
+  set want(how) { this._want = how; want(this._inner, how); }
+  wait() {
+    const el = this._inner;
+    this._waits = true;
+    if (el && el.localName === "webrtc-camera" && !el.ws && !el.pc) el.onconnect = () => false;
+  }
+  start() {
+    const el = this._inner;
+    this._waits = false;
+    if (!el || !Object.prototype.hasOwnProperty.call(el, "onconnect")) return;
+    delete el.onconnect;
+    const m = el.querySelector(".mode");
+    if (m && m.innerText === "Loading..") m.innerText = "";   // (a start that was broken off: the card would refuse a new one)
+    el.__bnBack = el.__shown = Date.now();   // the spinner from now on
+    el.onconnect();
+  }
+  leave() {
+    const el = this._inner;
+    if (!el || el.localName !== "webrtc-camera" || el.__good) return;
+    if (el.ws || el.pc) el.ondisconnect();
+    this.wait();
+  }
   _shape() {
     let s = this.c.shape;
     if (!s) { try { s = localStorage.getItem(`bestnest_shape_${this.c.camera}`); } catch (e) { s = null; } }
@@ -130,6 +166,8 @@ class BestNestCameraCard extends HTMLElement {
       if (this.c.history === false) el.__noHistory = true;   // e.g. on the history page itself
       el.setConfig(bestNestCameraConfig(this.c.camera, this.c.name));
       this._inner = el;
+      if (this._want) want(el, this._want);
+      if (this._waits) this.wait();
     } else {
       // No WebRTC Camera card: Home Assistant's own live view of the Nest camera (via its device)
       const helpers = await window.loadCardHelpers();
@@ -247,6 +285,8 @@ if (!window.customCards.some((c) => c.type === "best-nest-camera-card")) {
   P.onopen = function () {
     if (!this.__bestnest) return onopen0.apply(this, arguments);
     this.__g2fb = "";
+    const how = this.__bnWant || (this.config && this.config.want);
+    if (how) this.send({ type: "want", value: how });   // before the offer, so it starts in its place
     const solo = this.mode.indexOf("webrtc") >= 0 && "RTCPeerConnection" in window && !mseFirst();
     const saved = this.mode;
     if (solo) {

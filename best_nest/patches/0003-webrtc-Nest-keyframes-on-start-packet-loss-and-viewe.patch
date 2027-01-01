@@ -1,5 +1,5 @@
 From 26879df1b9c53d17d1eaed23be3704bda727b212 Mon Sep 17 00:00:00 2001
-From: Ethan Papp <papptronix@gmail.com>
+From: papptronix <papptronix@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 02:57:23 -0800
 Subject: [PATCH 3/5] webrtc: Nest keyframes on start, packet loss and viewers'
  requests; streams: ask again a second after a consumer joins

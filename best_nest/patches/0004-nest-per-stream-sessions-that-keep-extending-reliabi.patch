@@ -1,5 +1,5 @@
 From 8b8039c7a0f1fea5ac4e2764acc1a3fb60f8e2c3 Mon Sep 17 00:00:00 2001
-From: Ethan Papp <papptronix@gmail.com>
+From: papptronix <papptronix@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 02:57:24 -0800
 Subject: [PATCH 4/5] nest: per-stream sessions that keep extending,
  reliability, and Google's camera command limit

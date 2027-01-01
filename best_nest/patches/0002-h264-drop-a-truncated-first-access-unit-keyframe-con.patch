@@ -1,5 +1,5 @@
 From 2b87c9b2dae5855ba413d57cb685f35bdb9ae7ec Mon Sep 17 00:00:00 2001
-From: Ethan Papp <papptronix@gmail.com>
+From: papptronix <papptronix@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 02:57:21 -0800
 Subject: [PATCH 2/5] h264: drop a truncated first access unit; keyframe
  consumers wait for SPS/PPS

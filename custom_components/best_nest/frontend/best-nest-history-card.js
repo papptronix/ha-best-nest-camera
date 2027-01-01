@@ -1385,6 +1385,8 @@ class BestNestHistoryCard extends HTMLElement {
       const shape = ho.parent && ho.parent.nodeType === 1 ? getComputedStyle(ho.parent).getPropertyValue("--bn-shape").trim() : "";
       if (shape && !el.style.getPropertyValue("--bn-shape")) el.style.setProperty("--bn-shape", shape);
       el.__adopted = true;   // its tap no longer opens history; its history icon hidden while here
+      ho.want = el.__bnWant || "viewer";
+      if (window.bestNestWant) window.bestNestWant(el, "opened");   // if it has to start again, it goes first
       const ic = el.querySelector && el.querySelector(".controls .history");
       if (ic) ic.style.display = "none";
     } else if (customElements.get("best-nest-camera-card")) {
@@ -1393,6 +1395,7 @@ class BestNestHistoryCard extends HTMLElement {
       el = document.createElement("best-nest-camera-card");
       el.classList.add("bncard");
       el.setConfig({ camera: s, name: this._camName(s), history: false });
+      el.want = "opened";   // it starts before any other camera
     } else if (!rtc) {
       el = this._helpers.createCardElement({ type: "picture-entity", entity: this.c.entities[s], camera_view: "live",
                                              show_name: false, show_state: false, tap_action: { action: "none" } });
@@ -1418,6 +1421,7 @@ class BestNestHistoryCard extends HTMLElement {
       // A handed-over card goes back to its place on the page it came from. Off screen it stops 5 s later; back on
       // that page within the 5 s, it never stopped.
       el.__adopted = false;
+      if (window.bestNestWant) window.bestNestWant(el, this._src.want || "viewer");
       const ic = el.querySelector && el.querySelector(".controls .history");
       if (ic) ic.style.display = "";
       const { parent, next } = this._src;
@@ -1449,6 +1453,10 @@ window.customCards.push({ type: "best-nest-history-card", name: "Best Nest Camer
 // URL: ?tab=<tab slug>|history, ?camera=<stream> (+ the history card's &day=&event=).
 const HISTORY_TAB = "history";
 const KEEP_GRID_MS = 30000;
+// A tab starts the cameras you can see at once, and the others when they come into view or you have stayed this long.
+// Google allows 10 starts a minute for the whole home: going through the tabs to one camera used them all up on cameras
+// nobody looked at, and the one that was opened then waited a minute.
+const STAY_MS = 4000;
 // Motion: short and soft, as on the iPhone; none at all with the system's Reduce Motion.
 const EASE = "cubic-bezier(.2,.8,.2,1)";
 const calm = () => !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -1491,6 +1499,7 @@ class BestNestPanel extends HTMLElement {
   disconnectedCallback() {
     window.removeEventListener("location-changed", this._onLoc);
     window.removeEventListener("popstate", this._onLoc);
+    this._startRest(false);
     this._lockScroll(false);   // other pages scroll as ever
   }
 
@@ -1667,7 +1676,9 @@ class BestNestPanel extends HTMLElement {
       if (n === this._card) continue;
       if (!n.classList.contains("behind")) n._scroll = [this.$body.scrollTop, window.scrollY || 0];   // (the window scrolls on a phone)
       n.classList.add("behind");
+      for (const t of n._tiles || []) t.card.leave();   // (those still connecting stop asking: this camera first)
     }
+    this._startRest(false);
     if (this._card.parentNode !== this.$body) this.$body.appendChild(this._card);
     this._gridTab = null; this._tiles = null;
     clearTimeout(this._dropTimer);
@@ -1752,7 +1763,12 @@ class BestNestPanel extends HTMLElement {
     this._lockScroll(false);   // (before the grid's scroll comes back)
     if (this._card && this._card.parentNode) this._card.remove();   // first: a camera on the timeline goes home
     const show = (grid) => {
-      for (const n of [...this.$body.children]) if (n !== grid) n.remove();   // other tabs' grids stop
+      for (const n of [...this.$body.children]) {   // other tabs' grids stop
+        if (n === grid) continue;
+        for (const t of n._tiles || []) t.card.leave();
+        n.remove();
+      }
+      for (const t of grid._tiles || []) t.card.wait();
       if (grid.parentNode !== this.$body) this.$body.appendChild(grid);
       grid.classList.remove("behind");
       if (grid._scroll) { this.$body.scrollTop = grid._scroll[0]; if (grid._scroll[1]) window.scrollTo(0, grid._scroll[1]); grid._scroll = null; }
@@ -1766,6 +1782,7 @@ class BestNestPanel extends HTMLElement {
       clearTimeout(grid._animT);
       grid._animT = setTimeout(() => grid.classList.remove("enter", "back"), 900);
       if (tile) requestAnimationFrame(() => grow(tile.card, from, tile.card.getBoundingClientRect()));
+      this._startSeen(grid);
     };
     // Each tab's grid is kept, so coming back finds its cards where they were (a camera handed over to the
     // timeline goes back into its own place).
@@ -1785,6 +1802,7 @@ class BestNestPanel extends HTMLElement {
       wrap.className = "cam";
       const card = document.createElement("best-nest-camera-card");
       card.setConfig({ camera: cs, name: (this._cfg.cameras || {})[cs] || cs });
+      card.want = "page";
       card.hass = this._hass;
       const cap = document.createElement("div");
       cap.className = "cap";
@@ -1798,6 +1816,34 @@ class BestNestPanel extends HTMLElement {
     show(grid);
     this.$body.scrollTop = 0;
     this._captions();
+  }
+
+  // The cameras in view start now, the others as they come into view, or all once the tab has been open for STAY_MS.
+  _startSeen(grid) {
+    this._startRest(false);
+    const cards = (grid._tiles || []).map((t) => t.card);
+    if (!("IntersectionObserver" in window)) { for (const c of cards) c.start(); return; }
+    const seen = new Set();
+    let first = true;
+    const go = (c) => { if (this._seenIo === io && seen.has(c)) { io.unobserve(c); c.start(); } };
+    const io = this._seenIo = new IntersectionObserver((es) => {
+      for (const e of es) {
+        if (!e.isIntersecting) { seen.delete(e.target); continue; }
+        seen.add(e.target);
+        if (first) go(e.target); else setTimeout(go, 250, e.target);   // (not those a flick only passes)
+      }
+      first = false;
+    });
+    for (const c of cards) io.observe(c);
+    this._seenGrid = grid;
+    this._seenT = setTimeout(() => this._startRest(true), STAY_MS);
+  }
+
+  _startRest(go) {
+    clearTimeout(this._seenT);
+    if (this._seenIo) this._seenIo.disconnect();
+    if (go && this._seenGrid) for (const t of this._seenGrid._tiles || []) t.card.start();
+    this._seenIo = this._seenGrid = null;
   }
 
   // Under each camera: its latest Nest event (person / motion / sound / ring) and when, as on the camera cards.
