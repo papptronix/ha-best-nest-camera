@@ -241,7 +241,9 @@ garage: {camera: garage, door: binary_sensor.garage_door, notify: [notify.mobile
 - **Package at the door**: someone at the door who looks like a courier → a look at the porch 90 seconds later; a
   package there turns on `binary_sensor.bestnest_package_at_the_door` and sends a quiet note with the picture. Each look is
   compared with the one before it, so a second or third package is news too, not only the first. It notices
-  when it's picked up (and tells you if nobody opened the door), and reminds you after dark if it's still there.
+  when it's picked up (and tells you if nobody opened the door), and reminds you after dark if it's still there. With
+  `every` set it also checks for itself while a package is there, home or away: 3 minutes after it came, then less and
+  less often, every 30 minutes at the latest. So a door sensor that missed you taking it in doesn't matter.
   Nest doesn't report everyone: with `every: 30` the porch never goes unseen for more than 30 minutes by daylight while
   nobody is home, nor for more than 2 hours after dark (`every_night`, in minutes; 0 = not at night). It tells you what
   came and between which times, and catches up by itself after Home Assistant or your internet was down. Each look is

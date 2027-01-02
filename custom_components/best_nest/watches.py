@@ -14,6 +14,8 @@ Package at the door (settings `package`: {camera, door?, notify, url?, every?}):
 - a look on which nothing changed is found out here (compare.py) and costs no question to the AI;
 - while one is there: the next person at the door, or the `door` (a lock's binary sensor, on = unlocked, or a lock)
   opening, gets another look 90 s later; gone -> off (and if the door wasn't opened, "Package picked up");
+- with `every` set it is also looked for again by itself while it lies there, whoever is home (GONE): Nest does not report
+  everyone, a door that stood unlocked says nothing when it opens, and a sensor can miss it;
 - 30 minutes after sunset, still there -> a reminder.
 Garage left open (settings `garage`: {camera, door, people?, notify, url?}): someone's phone leaves home while the
 garage `door` is open and it's still open 2 minutes later -> a look inside the garage and a notification written by the
@@ -69,7 +71,10 @@ PORCH_PAIR = ("Two pictures of the same front porch from the same doorbell camer
               "there is none.")
 _COUNT = {"selector": {"number": {"min": 0, "max": 20, "mode": "box"}}, "required": True}
 PAIR_STRUCTURE = {"packages": _COUNT, "new": _COUNT, "what": {"selector": {"text": {}}}}
-TICK = timedelta(minutes=5)   # how often it is asked whether a look is due
+TICK = timedelta(minutes=1)   # how often it is asked whether a look is due
+# s: while a package lies there the porch is looked at again after a third of the time it has been there, but not sooner than
+# the first and not later than the second: most are taken in within minutes, and one left until the evening can wait.
+GONE = (180, 1800)
 RETRY = 600             # s: a look that failed is tried again after this, then after twice as long, ...
 KNOWN_FOR = 18 * 3600   # s: a look before this one older than that says nothing about when a package came
 PORCH_STRUCTURE = {"package": {"selector": {"boolean": {}}, "required": True}, "what": {"selector": {"text": {}}}}
@@ -284,11 +289,16 @@ class Watches:
 
     @callback
     def _on_time(self, *_: Any) -> None:
-        """While nobody is home the porch is looked at when it was not for a while: what came without Nest saying a word."""
-        if self._lock.locked() or not self._away():
+        """While nobody is home the porch is looked at when it was not for a while: what came without Nest saying a word.
+        While a package lies there: whether it still does, also with somebody home."""
+        away, there = self._away(), bool(self.package.get("on"))
+        if self._lock.locked() or not (away or there):
             return
-        night = not self.hass.states.is_state("sun.sun", "above_horizon")
-        every, now = 60 * (self.pkg.get("every_night", 120) if night else self.pkg["every"]), time.time()
+        night, now = not self.hass.states.is_state("sun.sun", "above_horizon"), time.time()
+        every = 60 * (self.pkg.get("every_night", 120) if night else self.pkg["every"]) if away else 0
+        if there:
+            gone = min(max((now - (self.package.get("seen_at") or 0)) / 3, GONE[0]), GONE[1])
+            every = min(every or gone, gone)
         # (after a look that failed: soon again, and less and less often, but never less often than the looks themselves)
         due = self._tried + min(every, RETRY * 2 ** (self._failed - 1)) if self._failed else self.looked + every
         if every and now >= due:
@@ -402,7 +412,8 @@ class Watches:
             taken_in = bool(door) and (door.state in OPEN or door.last_changed.timestamp() > (was.get("seen_at") or 0))
             self.package = {"on": False}
             self._changed()
-            if why in ("person", "time") and not taken_in:
+            # (found by a look of its own while somebody is home: they have it)
+            if not taken_in and (why == "person" or why == "time" and self._away()):
                 who = f"someone was at the door at {_clock(at)}" if at else f"it was gone at {_clock()}"
                 await self._note(self.pkg, "\U0001F4E6 Package picked up",
                                  f"The package left at the front door {_at(was.get('seen_at'))} is gone; {who}.",

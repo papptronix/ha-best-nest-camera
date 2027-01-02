@@ -130,7 +130,7 @@ SETTINGS = vol.Schema({
                               vol.Optional("notify", default=[]): vol.All(cv.ensure_list, [cv.string]),
                               vol.Optional("url"): cv.string,
                               # minutes: while nobody is home a look at least this often by daylight (0 = never), and
-                              # every_night after dark (0 = not then)
+                              # every_night after dark (0 = not then); with it also looks while a package lies there
                               vol.Optional("every", default=0): vol.Any(0, vol.All(vol.Coerce(int), vol.Range(min=10, max=240))),
                               vol.Optional("every_night", default=120): vol.Any(0, vol.All(vol.Coerce(int), vol.Range(min=30, max=720)))},
     vol.Optional("garage"): {vol.Required("camera"): cv.string, vol.Required("door"): cv.entity_id,
